@@ -1,0 +1,6 @@
+{
+  "name": "GK Errow plaza",
+  "description": "A vibrant multi-layer directional arrow puzzle game with automatic level generation, smooth animations, sound effects, coins, and selectable color themes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

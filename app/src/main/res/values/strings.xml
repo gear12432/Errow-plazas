@@ -1,0 +1,38 @@
+<resources>
+    <string name="app_name">GK Errow plaza</string>
+    <string name="start_tagline">Tap Clear Paths • Unlock Layers • Collect Coins</string>
+    <string name="btn_start_game">Start Game</string>
+    <string name="btn_continue_level">Play Level %1$d</string>
+    <string name="btn_retry">Retry</string>
+    <string name="btn_theme">Theme</string>
+    <string name="btn_hint">Hint</string>
+    <string name="btn_shuffle">Shuffle</string>
+    <string name="btn_home">Home</string>
+    <string name="btn_next_level">Next Level</string>
+    <string name="btn_replay">Replay</string>
+    <string name="btn_continue_coins">Continue (%1$d)</string>
+    <string name="label_level">Level %1$d</string>
+    <string name="label_layer">Layer %1$d / %2$d</string>
+    <string name="label_coins">Coins</string>
+    <string name="label_best_level">Best Level</string>
+    <string name="label_streak">Best Combo</string>
+    <string name="dialog_win_title">Level Complete!</string>
+    <string name="dialog_win_subtitle">All layers cleared cleanly</string>
+    <string name="dialog_gameover_title">Game Over</string>
+    <string name="dialog_gameover_subtitle">Out of lives! Clear unobstructed arrows first.</string>
+    <string name="dialog_theme_title">Color Combination</string>
+    <string name="dialog_theme_subtitle">Choose your favorite plaza palette</string>
+    <string name="cd_sound_toggle">Toggle sound effects</string>
+    <string name="cd_home_button">Return to Start screen</string>
+    <string name="cd_theme_button">Choose color theme</string>
+    <string name="cd_retry_button">Retry current level</string>
+    <string name="cd_hint_button">Show hint for a clearable arrow</string>
+    <string name="cd_shuffle_button">Shuffle remaining arrows</string>
+    <string name="cd_hero_banner">GK Errow plaza game banner artwork</string>
+    <string name="cd_game_background">Desert canyon game background</string>
+    <string name="cd_zoom_in">Zoom in arrow box</string>
+    <string name="cd_zoom_out">Zoom out arrow box</string>
+    <!-- Replace with your live AdMob App ID and Banner Ad Unit ID before Play Store release -->
+    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="admob_banner_unit_id" translatable="false">ca-app-pub-3940256099942544/9214589741</string>
+</resources>

@@ -1,0 +1,1336 @@
+package com.example.firebase
+
+import android.content.Context
+import com.example.R
+import com.example.data.ClaimRewardResult
+import com.example.data.GamePreferencesRepository
+import com.example.data.SpendCoinsResult
+import com.example.data.WalletTransaction
+import com.example.data.WalletTransactionStatus
+import com.example.data.WalletTransactionType
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+sealed class DeviceInitResult {
+    data object Allowed : DeviceInitResult()
+    data class BlockedByExistingDeviceAccount(val message: String) : DeviceInitResult()
+    data class Error(val error: Throwable) : DeviceInitResult()
+}
+
+private class DeviceAlreadyBoundException(message: String) : IllegalStateException(message)
+
+/**
+ * Authoritative Firestore repository for GK Errow plaza.
+ * Always targets the provisioned custom database ID (`R.string.firestore_database_id`), never `(default)`.
+ */
+class FirestoreGameRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+    }
+
+    suspend fun ensureUserAccountInitialized(user: FirebaseUser, deviceId: String): DeviceInitResult {
+        val uid = user.uid
+        val path = "users/$uid"
+        return try {
+            val userRef = db.collection("users").document(uid)
+            val deviceRef = db.collection("device_registrations").document(deviceId)
+            val safeName = (user.displayName?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore('@')
+                ?: "Player").take(100)
+            val safeEmail = (user.email ?: "").take(200)
+
+            db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                val deviceSnap = tx.get(deviceRef)
+
+                if (userSnap.exists()) {
+                    // Existing user signing back in — always allowed on their account.
+                    // Bind device_registrations if not yet claimed by anyone, and backfill deviceId if blank.
+                    if (!deviceSnap.exists()) {
+                        tx.set(
+                            deviceRef,
+                            mapOf(
+                                "deviceId" to deviceId,
+                                "ownerUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    val existingDeviceId = userSnap.getString("deviceId").orEmpty()
+                    if (existingDeviceId.isBlank() &&
+                        userSnap.getString("accountStatus") == "ACTIVE"
+                    ) {
+                        tx.update(
+                            userRef,
+                            mapOf(
+                                "deviceId" to deviceId,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                } else {
+                    // Brand-new sign-up! Enforce single account per device.
+                    val existingOwnerUid = deviceSnap.getString("ownerUid").orEmpty()
+                    if (deviceSnap.exists() && existingOwnerUid.isNotBlank() && existingOwnerUid != uid) {
+                        throw DeviceAlreadyBoundException(
+                            "This device is already registered with another account. Only 1 account per device is allowed."
+                        )
+                    }
+
+                    if (!deviceSnap.exists()) {
+                        tx.set(
+                            deviceRef,
+                            mapOf(
+                                "deviceId" to deviceId,
+                                "ownerUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "email" to safeEmail,
+                        "displayName" to safeName,
+                        "coinBalance" to 0L,
+                        "totalCoinsEarned" to 0L,
+                        "totalCoinsSpent" to 0L,
+                        "totalWithdrawnRupees" to 0L,
+                        "currentLevel" to 1L,
+                        "bestLevel" to 1L,
+                        "freeHints" to 3L,
+                        "bestCombo" to 0L,
+                        "accountStatus" to "ACTIVE",
+                        "completedLevelIds" to emptyList<String>(),
+                        "claimedLevelIds" to emptyList<String>(),
+                        "pendingRewardLevel" to 0L,
+                        "deviceId" to deviceId,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(userRef, payload)
+                }
+            }.await()
+
+            DeviceInitResult.Allowed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DeviceAlreadyBoundException) {
+            DeviceInitResult.BlockedByExistingDeviceAccount(
+                e.message ?: "This device is already registered with another account."
+            )
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            DeviceInitResult.Error(e)
+        }
+    }
+
+    fun observeUserAccount(userId: String): Flow<UserAccountDoc?> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(UserAccountDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeTransactions(userId: String): Flow<List<WalletTransactionDoc>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "users/$userId/transactions"
+        emitAll(
+            db.collection("users").document(userId).collection("transactions")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        WalletTransactionDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeUserWithdrawals(userId: String): Flow<List<WithdrawalRequestDoc>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "withdrawals"
+        emitAll(
+            db.collection("withdrawals")
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        WithdrawalRequestDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAdMobConfig(): Flow<AdMobConfigDoc> = flow {
+        val uid = requireUserId()
+        val path = "app_config/admob"
+        emitAll(
+            db.collection("app_config").document("admob")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AdMobConfigDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: AdMobConfigDoc()
+                    } else {
+                        AdMobConfigDoc()
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    // Emit safe defaults on offline read failure rather than crashing gameplay
+                    emit(AdMobConfigDoc())
+                }
+        )
+    }
+
+    fun observeAppSettings(): Flow<AppSettingsDoc> = flow {
+        val uid = requireUserId()
+        val path = "app_config/settings"
+        emitAll(
+            db.collection("app_config").document("settings")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AppSettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: AppSettingsDoc()
+                    } else {
+                        AppSettingsDoc()
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    emit(AppSettingsDoc())
+                }
+        )
+    }
+
+    fun observeBankAccounts(userId: String): Flow<List<BankAccountDoc>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "users/$userId/bank_accounts"
+        emitAll(
+            db.collection("users").document(userId).collection("bank_accounts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        BankAccountDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveBankAccount(
+        holderName: String,
+        accountNumber: String,
+        ifscCode: String,
+        bankName: String
+    ): Result<String> {
+        var docPath = "users/unauthenticated/bank_accounts"
+        return try {
+            val uid = requireUserId()
+            val cleanHolder = holderName.trim().take(100)
+            val cleanAccount = accountNumber.filter { it.isDigit() }.take(30)
+            val cleanIfsc = ifscCode.trim().uppercase().filter { it.isLetterOrDigit() }.take(20)
+            val cleanBank = bankName.trim().take(100)
+
+            require(cleanHolder.length in 2..100) { "Enter valid Bank Holder Name (2–100 chars)" }
+            require(cleanAccount.length in 6..30) { "Enter valid Bank Account Number (6–30 digits)" }
+            require(cleanIfsc.length in 4..20) { "Enter valid IFSC Code (4–20 characters)" }
+            require(cleanBank.length in 2..100) { "Enter valid Bank Name (2–100 chars)" }
+
+            val bankId = "bank_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("users").document(uid).collection("bank_accounts").document(bankId)
+            docPath = ref.path
+
+            val payload = mapOf(
+                "userId" to uid,
+                "holderName" to cleanHolder,
+                "accountNumber" to cleanAccount,
+                "ifscCode" to cleanIfsc,
+                "bankName" to cleanBank,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+            Result.success(bankId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBankAccount(bankId: String): Result<Unit> {
+        var docPath = "users/unauthenticated/bank_accounts"
+        return try {
+            val uid = requireUserId()
+            require(bankId.isNotBlank()) { "Invalid bank account" }
+            val ref = db.collection("users").document(uid).collection("bank_accounts").document(bankId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marks a level as completed without auto-crediting coins.
+     * Returns true if reward for this level was already claimed.
+     */
+    suspend fun recordLevelCompleted(
+        levelNumber: Int,
+        bestCombo: Int,
+        grantBonusHint: Boolean
+    ): Result<Boolean> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            val levelId = GamePreferencesRepository.levelIdFor(levelNumber)
+
+            val alreadyClaimed = db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val existing = snap.toObject(UserAccountDoc::class.java) ?: UserAccountDoc(userId = uid)
+                val completed = (existing.completedLevelIds + levelId).distinct().takeLast(500)
+                val claimed = existing.claimedLevelIds.toSet()
+                val isClaimed = levelId in claimed
+                val nextBestLevel = maxOf(existing.bestLevel, levelNumber.toLong())
+                val nextBestCombo = maxOf(existing.bestCombo, bestCombo.toLong())
+                val nextHints = if (grantBonusHint && !isClaimed) existing.freeHints + 1L else existing.freeHints
+                val nextPending = if (!isClaimed) levelNumber.toLong() else existing.pendingRewardLevel
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "completedLevelIds" to completed,
+                        "bestLevel" to nextBestLevel,
+                        "bestCombo" to nextBestCombo,
+                        "freeHints" to nextHints,
+                        "pendingRewardLevel" to nextPending,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                isClaimed
+            }.await()
+
+            Result.success(alreadyClaimed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically verifies completion, prevents duplicate claims, credits exact reward coins,
+     * and writes a transaction ledger entry.
+     */
+    suspend fun claimLevelReward(levelNumber: Int): Result<ClaimRewardResult> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            val levelId = GamePreferencesRepository.levelIdFor(levelNumber)
+            val txnId = "txn_reward_level_$levelNumber"
+            val txnRef = userRef.collection("transactions").document(txnId)
+            val rewardAmount = GamePreferencesRepository.rewardAmountForLevel(levelNumber)
+
+            val result = db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val user = snap.toObject(UserAccountDoc::class.java)
+                    ?: return@runTransaction ClaimRewardResult.NotEligible
+
+                if (user.accountStatus != "ACTIVE") {
+                    return@runTransaction ClaimRewardResult.NotEligible
+                }
+                if (levelId !in user.completedLevelIds) {
+                    return@runTransaction ClaimRewardResult.NotEligible
+                }
+                if (levelId in user.claimedLevelIds) {
+                    return@runTransaction ClaimRewardResult.AlreadyClaimed
+                }
+
+                val newBalance = (user.coinBalance + rewardAmount).coerceAtLeast(0L)
+                val newEarned = (user.totalCoinsEarned + rewardAmount).coerceAtLeast(0L)
+                val newClaimed = (user.claimedLevelIds + levelId).distinct().takeLast(500)
+                val newPending = if (user.pendingRewardLevel == levelNumber.toLong()) 0L else user.pendingRewardLevel
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsEarned" to newEarned,
+                        "claimedLevelIds" to newClaimed,
+                        "pendingRewardLevel" to newPending,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val txnPayload = mapOf(
+                    "userId" to uid,
+                    "transactionType" to "LEVEL_REWARD",
+                    "title" to "Level $levelNumber Reward",
+                    "levelNumber" to levelNumber.toLong(),
+                    "coinAmount" to rewardAmount.toLong(),
+                    "status" to "COMPLETED",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                tx.set(txnRef, txnPayload)
+
+                ClaimRewardResult.Success(
+                    levelNumber = levelNumber,
+                    creditedAmount = rewardAmount,
+                    newBalance = newBalance.toInt(),
+                    transaction = WalletTransaction(
+                        transactionId = txnId,
+                        userId = uid,
+                        transactionType = WalletTransactionType.LEVEL_REWARD,
+                        title = "Level $levelNumber Reward",
+                        levelId = levelId,
+                        levelNumber = levelNumber,
+                        rewardAmount = rewardAmount,
+                        transactionDate = System.currentTimeMillis(),
+                        transactionStatus = WalletTransactionStatus.COMPLETED
+                    )
+                )
+            }.await()
+
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun spendCoins(
+        amount: Int,
+        type: WalletTransactionType,
+        title: String,
+        levelNumber: Int
+    ): Result<SpendCoinsResult> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            require(amount > 0) { "Spend amount must be positive" }
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            val txnId = "txn_spend_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val txnRef = userRef.collection("transactions").document(txnId)
+            val firestoreType = when (type) {
+                WalletTransactionType.HINT_SPEND -> "HINT_SPEND"
+                WalletTransactionType.CONTINUE_SPEND -> "CONTINUE_SPEND"
+                else -> "HINT_SPEND"
+            }
+
+            val result = db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val user = snap.toObject(UserAccountDoc::class.java)
+                    ?: return@runTransaction SpendCoinsResult.InsufficientBalance
+                if (user.accountStatus != "ACTIVE" || user.coinBalance < amount) {
+                    return@runTransaction SpendCoinsResult.InsufficientBalance
+                }
+
+                val newBalance = user.coinBalance - amount
+                val newSpent = user.totalCoinsSpent + amount
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsSpent" to newSpent,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to firestoreType,
+                        "title" to title.take(120),
+                        "levelNumber" to levelNumber.toLong().coerceAtLeast(0L),
+                        "coinAmount" to (-amount).toLong(),
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                SpendCoinsResult.Success(
+                    newBalance = newBalance.toInt(),
+                    transaction = WalletTransaction(
+                        transactionId = txnId,
+                        userId = uid,
+                        transactionType = type,
+                        title = title,
+                        levelId = GamePreferencesRepository.levelIdFor(levelNumber),
+                        levelNumber = levelNumber,
+                        rewardAmount = -amount,
+                        transactionDate = System.currentTimeMillis(),
+                        transactionStatus = WalletTransactionStatus.COMPLETED
+                    )
+                )
+            }.await()
+
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Submits a validated BANK withdrawal request using live Admin AppSettings
+     * (`coinsPerRupee`, `minWithdrawalRupees`, `maxWithdrawalRupees`).
+     * Atomically deducts coins, creates `/withdrawals/{id}` with structured bank fields,
+     * and logs `WITHDRAWAL_DEBIT`.
+     */
+    suspend fun submitBankWithdrawal(
+        amountRupees: Int,
+        bank: BankAccountDoc,
+        fallbackSettings: AppSettingsDoc
+    ): Result<Unit> {
+        var docPath = "withdrawals"
+        return try {
+            val uid = requireUserId()
+            val cleanHolder = bank.holderName.trim().take(100)
+            val cleanAccount = bank.accountNumber.trim().take(30)
+            val cleanIfsc = bank.ifscCode.trim().uppercase().take(20)
+            val cleanBankName = bank.bankName.trim().take(100)
+
+            require(cleanHolder.length >= 2 && cleanAccount.length >= 6 && cleanIfsc.length >= 4 && cleanBankName.length >= 2) {
+                "Please select a valid saved bank account."
+            }
+
+            val formattedDetails = "$cleanHolder | A/C: $cleanAccount | IFSC: $cleanIfsc | $cleanBankName".take(300)
+
+            val userRef = db.collection("users").document(uid)
+            val settingsRef = db.collection("app_config").document("settings")
+            val wdId = "wd_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val wdRef = db.collection("withdrawals").document(wdId)
+            val txnId = "txn_$wdId"
+            val txnRef = userRef.collection("transactions").document(txnId)
+            docPath = wdRef.path
+
+            db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                val settingsSnap = tx.get(settingsRef)
+                val liveSettings = if (settingsSnap.exists()) {
+                    settingsSnap.toObject(AppSettingsDoc::class.java) ?: fallbackSettings
+                } else {
+                    fallbackSettings
+                }
+
+                val minRs = liveSettings.safeMinWithdrawal
+                val maxRs = liveSettings.safeMaxWithdrawal
+                val rate = liveSettings.safeCoinsPerRupee.toLong()
+
+                if (amountRupees !in minRs..maxRs) {
+                    throw IllegalStateException("Withdrawal must be between ₹$minRs and ₹$maxRs.")
+                }
+
+                val coinsNeeded = amountRupees.toLong() * rate
+                val user = userSnap.toObject(UserAccountDoc::class.java)
+                    ?: throw IllegalStateException("User profile not found.")
+                if (user.accountStatus != "ACTIVE") {
+                    throw IllegalStateException("Your account is currently blocked by admin.")
+                }
+                if (user.coinBalance < coinsNeeded) {
+                    throw IllegalStateException("Insufficient balance. Need $coinsNeeded Coins for ₹$amountRupees.")
+                }
+
+                val newBalance = user.coinBalance - coinsNeeded
+                val newSpent = user.totalCoinsSpent + coinsNeeded
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsSpent" to newSpent,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    wdRef,
+                    mapOf(
+                        "userId" to uid,
+                        "userEmail" to user.email.take(200),
+                        "userName" to user.displayName.take(100),
+                        "coinsDeducted" to coinsNeeded,
+                        "amountRupees" to amountRupees.toLong(),
+                        "payoutMethod" to "BANK",
+                        "payoutDetails" to formattedDetails,
+                        "bankHolderName" to cleanHolder,
+                        "bankAccountNumber" to cleanAccount,
+                        "bankIfscCode" to cleanIfsc,
+                        "bankName" to cleanBankName,
+                        "status" to "PENDING",
+                        "adminNote" to "",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to "WITHDRAWAL_DEBIT",
+                        "title" to "Bank Withdrawal ₹$amountRupees ($cleanBankName)".take(120),
+                        "levelNumber" to 0L,
+                        "coinAmount" to -coinsNeeded,
+                        "status" to "PENDING",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun advanceCurrentLevel(nextLevel: Int): Result<Unit> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val existing = snap.toObject(UserAccountDoc::class.java) ?: return@runTransaction
+                val safeNext = nextLevel.toLong().coerceAtLeast(1L)
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "currentLevel" to safeNext,
+                        "bestLevel" to maxOf(existing.bestLevel, safeNext),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun decrementFreeHint(): Result<Unit> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val existing = snap.toObject(UserAccountDoc::class.java) ?: return@runTransaction
+                if (existing.freeHints > 0L) {
+                    tx.update(
+                        userRef,
+                        mapOf(
+                            "freeHints" to (existing.freeHints - 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeSupportChat(userId: String): Flow<SupportChatDoc?> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "support_chats/$userId"
+        emitAll(
+            db.collection("support_chats").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(SupportChatDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    fun observeSupportMessages(userId: String): Flow<List<SupportMessageDoc>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "support_chats/$userId/messages"
+        emitAll(
+            db.collection("support_chats").document(userId).collection("messages")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        SupportMessageDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun sendUserSupportMessage(
+        userName: String,
+        userEmail: String,
+        text: String,
+        imageBase64: String
+    ): Result<Unit> {
+        var docPath = "support_chats"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(1000)
+            val cleanImage = imageBase64.trim()
+            require(cleanText.isNotEmpty() || cleanImage.isNotEmpty()) {
+                "Enter a message or attach a photo."
+            }
+            require(cleanImage.length <= 450_000) {
+                "Image is too large. Please pick a smaller image."
+            }
+
+            val safeName = userName.trim().ifBlank { "Player" }.take(100)
+            val safeEmail = userEmail.trim().take(200)
+            val preview = when {
+                cleanText.isNotEmpty() && cleanImage.isNotEmpty() -> "📷 $cleanText"
+                cleanImage.isNotEmpty() -> "📷 Photo"
+                else -> cleanText
+            }.take(300)
+
+            val chatRef = db.collection("support_chats").document(uid)
+            val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val msgRef = chatRef.collection("messages").document(msgId)
+            docPath = msgRef.path
+
+            db.runTransaction { tx ->
+                val chatSnap = tx.get(chatRef)
+                val prevUnreadAdmin = chatSnap.getLong("unreadByAdmin") ?: 0L
+                if (chatSnap.exists()) {
+                    tx.update(
+                        chatRef,
+                        mapOf(
+                            "userName" to safeName,
+                            "userEmail" to safeEmail,
+                            "lastMessageText" to preview,
+                            "lastSenderRole" to "USER",
+                            "unreadByAdmin" to (prevUnreadAdmin + 1L),
+                            "unreadByUser" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        chatRef,
+                        mapOf(
+                            "userId" to uid,
+                            "userName" to safeName,
+                            "userEmail" to safeEmail,
+                            "lastMessageText" to preview,
+                            "lastSenderRole" to "USER",
+                            "unreadByAdmin" to 1L,
+                            "unreadByUser" to 0L,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    msgRef,
+                    mapOf(
+                        "userId" to uid,
+                        "senderUid" to uid,
+                        "senderRole" to "USER",
+                        "senderName" to safeName,
+                        "text" to cleanText,
+                        "imageBase64" to cleanImage,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markUserSupportChatRead(): Result<Unit> {
+        var docPath = "support_chats"
+        return try {
+            val uid = requireUserId()
+            val chatRef = db.collection("support_chats").document(uid)
+            docPath = chatRef.path
+            val snap = chatRef.get().await()
+            if (snap.exists() && (snap.getLong("unreadByUser") ?: 0L) > 0L) {
+                chatRef.update(
+                    mapOf(
+                        "unreadByUser" to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendBotAutoReply(
+        userName: String,
+        userEmail: String,
+        replyText: String
+    ): Result<Unit> {
+        var docPath = "support_chats"
+        return try {
+            val uid = requireUserId()
+            val cleanReply = replyText.trim().take(1000)
+            require(cleanReply.isNotEmpty()) { "Auto-reply text cannot be empty." }
+
+            val safeName = userName.trim().ifBlank { "Player" }.take(100)
+            val safeEmail = userEmail.trim().take(200)
+            val chatRef = db.collection("support_chats").document(uid)
+            val msgId = "bot_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val msgRef = chatRef.collection("messages").document(msgId)
+            docPath = msgRef.path
+
+            db.runTransaction { tx ->
+                val chatSnap = tx.get(chatRef)
+                val prevUnreadAdmin = chatSnap.getLong("unreadByAdmin") ?: 0L
+                if (chatSnap.exists()) {
+                    tx.update(
+                        chatRef,
+                        mapOf(
+                            "lastMessageText" to cleanReply.take(300),
+                            "lastSenderRole" to "BOT",
+                            "unreadByAdmin" to prevUnreadAdmin,
+                            "unreadByUser" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        chatRef,
+                        mapOf(
+                            "userId" to uid,
+                            "userName" to safeName,
+                            "userEmail" to safeEmail,
+                            "lastMessageText" to cleanReply.take(300),
+                            "lastSenderRole" to "BOT",
+                            "unreadByAdmin" to 0L,
+                            "unreadByUser" to 0L,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    msgRef,
+                    mapOf(
+                        "userId" to uid,
+                        "senderUid" to uid,
+                        "senderRole" to "BOT",
+                        "senderName" to "Support Assistant",
+                        "text" to cleanReply,
+                        "imageBase64" to "",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensureReferralCodeRegistered(userId: String, displayName: String): Result<String> {
+        var docPath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            require(uid == userId) { "User mismatch" }
+            val userRef = db.collection("users").document(uid)
+            val snap = userRef.get().await()
+            val existingCode = snap.getString("referralCode").orEmpty().trim().uppercase()
+            val accountStatus = snap.getString("accountStatus").orEmpty()
+            val safeName = displayName.trim().ifBlank { snap.getString("displayName").orEmpty().ifBlank { "Player" } }.take(100)
+
+            if (existingCode.length >= 4) {
+                val codeRef = db.collection("referral_codes").document(existingCode)
+                val codeSnap = codeRef.get().await()
+                if (!codeSnap.exists()) {
+                    docPath = codeRef.path
+                    codeRef.set(
+                        mapOf(
+                            "code" to existingCode,
+                            "ownerUid" to uid,
+                            "ownerName" to safeName,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.success(existingCode)
+            }
+
+            if (!snap.exists() || accountStatus != "ACTIVE") {
+                return Result.success("")
+            }
+
+            repeat(5) {
+                val candidate = generateReferralCode()
+                val codeRef = db.collection("referral_codes").document(candidate)
+                docPath = codeRef.path
+                val claimed = db.runTransaction { tx ->
+                    val currentUserSnap = tx.get(userRef)
+                    val currentCode = currentUserSnap.getString("referralCode").orEmpty().trim().uppercase()
+                    if (currentCode.length >= 4) {
+                        return@runTransaction currentCode
+                    }
+                    val codeSnap = tx.get(codeRef)
+                    if (codeSnap.exists()) {
+                        return@runTransaction ""
+                    }
+                    tx.set(
+                        codeRef,
+                        mapOf(
+                            "code" to candidate,
+                            "ownerUid" to uid,
+                            "ownerName" to safeName,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.update(
+                        userRef,
+                        mapOf(
+                            "referralCode" to candidate,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    candidate
+                }.await()
+                if (claimed.isNotBlank()) {
+                    return Result.success(claimed)
+                }
+            }
+            Result.failure(IllegalStateException("Could not generate a unique referral code right now."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun applyReferralCode(rawCode: String, userName: String): Result<Int> {
+        var docPath = "referrals"
+        return try {
+            val uid = requireUserId()
+            val cleanCode = rawCode.trim().uppercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+            require(cleanCode.length in 4..32) { "Please enter a valid referral code." }
+
+            val codeRef = db.collection("referral_codes").document(cleanCode)
+            val claimRef = db.collection("referrals").document(uid)
+            val userRef = db.collection("users").document(uid)
+            val settingsRef = db.collection("app_config").document("settings")
+            val txnId = "txn_ref_claim_${uid.take(12)}_${cleanCode.take(12)}"
+            val txnRef = userRef.collection("transactions").document(txnId)
+            val safeName = userName.trim().ifBlank { "Player" }.take(100)
+            docPath = claimRef.path
+
+            val awardedCoins = db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                val user = userSnap.toObject(UserAccountDoc::class.java)
+                    ?: throw IllegalStateException("User profile not found.")
+                if (user.accountStatus != "ACTIVE") {
+                    throw IllegalStateException("Your account is currently blocked.")
+                }
+                if (user.referredBy.isNotBlank()) {
+                    throw IllegalStateException("You have already claimed a referral bonus.")
+                }
+
+                val existingClaimSnap = tx.get(claimRef)
+                if (existingClaimSnap.exists()) {
+                    throw IllegalStateException("Referral bonus has already been claimed on this account.")
+                }
+
+                val codeSnap = tx.get(codeRef)
+                if (!codeSnap.exists()) {
+                    throw IllegalStateException("Invalid referral code. Please check and try again.")
+                }
+
+                val referrerUid = codeSnap.getString("ownerUid").orEmpty()
+                if (referrerUid.isBlank()) {
+                    throw IllegalStateException("Invalid referral code.")
+                }
+                if (referrerUid == uid) {
+                    throw IllegalStateException("You cannot use your own referral code.")
+                }
+
+                val settingsSnap = tx.get(settingsRef)
+                val configuredBonus = if (settingsSnap.exists()) {
+                    settingsSnap.getLong("referralBonusCoins")?.coerceIn(1L, 100000L) ?: REFERRAL_BONUS_COINS
+                } else {
+                    REFERRAL_BONUS_COINS
+                }
+                val reward = configuredBonus
+                val newBalance = (user.coinBalance + reward).coerceAtLeast(0L)
+                val newEarned = (user.totalCoinsEarned + reward).coerceAtLeast(0L)
+
+                tx.set(
+                    claimRef,
+                    mapOf(
+                        "claimedByUid" to uid,
+                        "claimedByName" to safeName,
+                        "referrerUid" to referrerUid,
+                        "referralCode" to cleanCode,
+                        "rewardCoins" to reward,
+                        "referrerRewardCredited" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsEarned" to newEarned,
+                        "referredBy" to referrerUid,
+                        "referredByCode" to cleanCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to "REFERRAL_BONUS",
+                        "title" to "Referral Bonus ($cleanCode)".take(120),
+                        "levelNumber" to 0L,
+                        "coinAmount" to reward,
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                reward.toInt()
+            }.await()
+
+            Result.success(awardedCoins)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeMyReferrals(userId: String): Flow<List<ReferralClaimDoc>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "referrals"
+        emitAll(
+            db.collection("referrals")
+                .whereEqualTo("referrerUid", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ReferralClaimDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun creditPendingReferrerBonus(claim: ReferralClaimDoc): Result<Int> {
+        var docPath = "referrals/${claim.claimedByUid}"
+        return try {
+            val uid = requireUserId()
+            if (claim.referrerUid != uid || claim.claimedByUid.isBlank() || claim.referrerRewardCredited) {
+                return Result.success(0)
+            }
+            val claimRef = db.collection("referrals").document(claim.claimedByUid)
+            val userRef = db.collection("users").document(uid)
+            val txnId = "txn_ref_earn_${claim.claimedByUid.take(24)}"
+            val txnRef = userRef.collection("transactions").document(txnId)
+            docPath = claimRef.path
+
+            val credited = db.runTransaction { tx ->
+                val claimSnap = tx.get(claimRef)
+                if (!claimSnap.exists()) return@runTransaction 0
+                val alreadyCredited = claimSnap.getBoolean("referrerRewardCredited") ?: true
+                val ownerReferrer = claimSnap.getString("referrerUid").orEmpty()
+                if (alreadyCredited || ownerReferrer != uid) {
+                    return@runTransaction 0
+                }
+
+                val userSnap = tx.get(userRef)
+                val user = userSnap.toObject(UserAccountDoc::class.java) ?: return@runTransaction 0
+                if (user.accountStatus != "ACTIVE") return@runTransaction 0
+
+                val reward = (claimSnap.getLong("rewardCoins") ?: REFERRAL_BONUS_COINS).coerceAtLeast(1L)
+                val friendName = claimSnap.getString("claimedByName").orEmpty().ifBlank { "Friend" }
+
+                tx.update(
+                    claimRef,
+                    mapOf(
+                        "referrerRewardCredited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to (user.coinBalance + reward),
+                        "totalCoinsEarned" to (user.totalCoinsEarned + reward),
+                        "referralCount" to (user.referralCount + 1L),
+                        "referralEarningsCoins" to (user.referralEarningsCoins + reward),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to "REFERRAL_BONUS",
+                        "title" to "Referral Bonus ($friendName)".take(120),
+                        "levelNumber" to 0L,
+                        "coinAmount" to reward,
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                reward.toInt()
+            }.await()
+
+            Result.success(credited)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Automatically deletes coin transactions and finalized withdrawals (SUCCESS/REJECTED)
+     * older than 30 days to enforce the 30-day history retention policy.
+     */
+    suspend fun purgeExpiredHistoryOlderThan30Days(userId: String): Result<Int> {
+        var docPath = "users/$userId/transactions"
+        return try {
+            val uid = requireUserId()
+            if (uid != userId) return Result.success(0)
+            // Add 2-minute safety buffer beyond 30 days so server-side rules check never rejects for clock skew
+            val cutoffMs = System.currentTimeMillis() - THIRTY_DAYS_MS - 120_000L
+            var deletedCount = 0
+
+            val txnSnap = db.collection("users").document(uid).collection("transactions").get().await()
+            for (doc in txnSnap.documents) {
+                val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: continue
+                if (createdMs < cutoffMs) {
+                    docPath = doc.reference.path
+                    runCatching {
+                        doc.reference.delete().await()
+                        deletedCount++
+                    }
+                }
+            }
+
+            docPath = "withdrawals"
+            val wdSnap = db.collection("withdrawals").whereEqualTo("userId", uid).get().await()
+            for (doc in wdSnap.documents) {
+                val status = doc.getString("status").orEmpty().uppercase()
+                if (status != "SUCCESS" && status != "REJECTED") continue
+                val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: continue
+                if (createdMs < cutoffMs) {
+                    docPath = doc.reference.path
+                    runCatching {
+                        doc.reference.delete().await()
+                        deletedCount++
+                    }
+                }
+            }
+
+            Result.success(deletedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun generateReferralCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = java.security.SecureRandom()
+        val suffix = buildString(6) {
+            repeat(6) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
+        return "GK$suffix"
+    }
+
+    companion object {
+        const val COINS_PER_RUPEE = 1000L
+        const val MIN_WITHDRAW_RS = 10
+        const val MAX_WITHDRAW_RS = 100
+        const val REFERRAL_BONUS_COINS = 200L
+        const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+    }
+}

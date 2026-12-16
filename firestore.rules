@@ -1,0 +1,639 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          'email' in request.auth.token && (
+            request.auth.token.email == 'skjiyaul842@gmail.com' ||
+            request.auth.token.email == 'ggg@gmail.com'
+          )) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasSettingsDoc() {
+      return exists(/databases/$(database)/documents/app_config/settings);
+    }
+
+    function configuredCoinsPerRupee() {
+      return hasSettingsDoc()
+        ? get(/databases/$(database)/documents/app_config/settings).data.coinsPerRupee
+        : 1000;
+    }
+
+    function configuredMinWithdrawal() {
+      return hasSettingsDoc()
+        ? get(/databases/$(database)/documents/app_config/settings).data.minWithdrawalRupees
+        : 10;
+    }
+
+    function configuredMaxWithdrawal() {
+      return hasSettingsDoc()
+        ? get(/databases/$(database)/documents/app_config/settings).data.maxWithdrawalRupees
+        : 100;
+    }
+
+    function configuredReferralBonusCoins() {
+      return hasSettingsDoc() && ('referralBonusCoins' in get(/databases/$(database)/documents/app_config/settings).data)
+        ? get(/databases/$(database)/documents/app_config/settings).data.referralBonusCoins
+        : 200;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.coinBalance is int && data.coinBalance >= 0 && data.coinBalance <= 100000000 &&
+             data.totalCoinsEarned is int && data.totalCoinsEarned >= 0 && data.totalCoinsEarned <= 100000000 &&
+             data.totalCoinsSpent is int && data.totalCoinsSpent >= 0 && data.totalCoinsSpent <= 100000000 &&
+             data.totalWithdrawnRupees is int && data.totalWithdrawnRupees >= 0 && data.totalWithdrawnRupees <= 10000000 &&
+             data.currentLevel is int && data.currentLevel >= 1 && data.currentLevel <= 100000 &&
+             data.bestLevel is int && data.bestLevel >= 1 && data.bestLevel <= 100000 &&
+             data.freeHints is int && data.freeHints >= 0 && data.freeHints <= 1000 &&
+             data.bestCombo is int && data.bestCombo >= 0 && data.bestCombo <= 10000 &&
+             data.accountStatus is string && data.accountStatus in ['ACTIVE', 'BLOCKED'] &&
+             data.completedLevelIds is list && data.completedLevelIds.size() <= 500 &&
+             (data.completedLevelIds.size() == 0 || data.completedLevelIds[0] is string) &&
+             data.claimedLevelIds is list && data.claimedLevelIds.size() <= 500 &&
+             (data.claimedLevelIds.size() == 0 || data.claimedLevelIds[0] is string) &&
+             data.pendingRewardLevel is int && data.pendingRewardLevel >= 0 && data.pendingRewardLevel <= 100000 &&
+             (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+             (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 32)) &&
+             (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 128)) &&
+             (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 32)) &&
+             (!('referralCount' in data) || (data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 1000000)) &&
+             (!('referralEarningsCoins' in data) || (data.referralEarningsCoins is int && data.referralEarningsCoins >= 0 && data.referralEarningsCoins <= 100000000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDeviceRegistration(data) {
+      return data.deviceId is string && isValidId(data.deviceId) &&
+             data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidReferralCode(data) {
+      return data.code is string && isValidId(data.code) && data.code.size() >= 4 && data.code.size() <= 32 &&
+             data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidReferralClaim(data) {
+      return data.claimedByUid is string && isValidId(data.claimedByUid) &&
+             data.claimedByName is string && data.claimedByName.size() >= 1 && data.claimedByName.size() <= 100 &&
+             data.referrerUid is string && isValidId(data.referrerUid) &&
+             data.referrerUid != data.claimedByUid &&
+             data.referralCode is string && isValidId(data.referralCode) && data.referralCode.size() <= 32 &&
+             data.rewardCoins is int && data.rewardCoins >= 1 && data.rewardCoins <= 100000 &&
+             data.referrerRewardCredited is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSupportChat(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+             data.userEmail is string && data.userEmail.size() <= 200 &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
+             data.lastSenderRole is string && data.lastSenderRole in ['USER', 'ADMIN', 'BOT'] &&
+             data.unreadByAdmin is int && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 100000 &&
+             data.unreadByUser is int && data.unreadByUser >= 0 && data.unreadByUser <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSupportMessage(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.senderUid is string && isValidId(data.senderUid) &&
+             data.senderRole is string && data.senderRole in ['USER', 'ADMIN', 'BOT'] &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+             data.text is string && data.text.size() <= 1000 &&
+             data.imageBase64 is string && data.imageBase64.size() <= 450000 &&
+             (data.text.size() > 0 || data.imageBase64.size() > 0) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidBankAccount(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.holderName is string && data.holderName.size() >= 2 && data.holderName.size() <= 100 &&
+             data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 30 &&
+             data.ifscCode is string && data.ifscCode.size() >= 4 && data.ifscCode.size() <= 20 &&
+             data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWalletTransaction(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.transactionType is string && data.transactionType in [
+               'LEVEL_REWARD',
+               'HINT_SPEND',
+               'CONTINUE_SPEND',
+               'WITHDRAWAL_DEBIT',
+               'WITHDRAWAL_REFUND',
+               'ADMIN_CREDIT',
+               'ADMIN_DEBIT',
+               'REFERRAL_BONUS'
+             ] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.levelNumber is int && data.levelNumber >= 0 && data.levelNumber <= 100000 &&
+             data.coinAmount is int && data.coinAmount != 0 &&
+             data.coinAmount >= -10000000 && data.coinAmount <= 10000000 &&
+             data.status is string && data.status in ['COMPLETED', 'PENDING', 'REJECTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidWithdrawalCreate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() <= 200 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+             data.amountRupees is int &&
+             data.amountRupees >= configuredMinWithdrawal() &&
+             data.amountRupees <= configuredMaxWithdrawal() &&
+             data.coinsDeducted is int &&
+             data.coinsDeducted == data.amountRupees * configuredCoinsPerRupee() &&
+             data.payoutMethod is string && data.payoutMethod in ['UPI', 'PAYTM', 'BANK'] &&
+             data.payoutDetails is string && data.payoutDetails.size() >= 3 && data.payoutDetails.size() <= 300 &&
+             (!('bankHolderName' in data) || (data.bankHolderName is string && data.bankHolderName.size() <= 100)) &&
+             (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 30)) &&
+             (!('bankIfscCode' in data) || (data.bankIfscCode is string && data.bankIfscCode.size() <= 20)) &&
+             (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100)) &&
+             data.status is string && data.status in ['PENDING', 'SUCCESS', 'REJECTED'] &&
+             data.adminNote is string && data.adminNote.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWithdrawalUpdate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() <= 200 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+             data.amountRupees is int && data.amountRupees >= 1 && data.amountRupees <= 1000000 &&
+             data.coinsDeducted is int && data.coinsDeducted >= 1 &&
+             data.payoutMethod is string && data.payoutMethod in ['UPI', 'PAYTM', 'BANK'] &&
+             data.payoutDetails is string && data.payoutDetails.size() >= 3 && data.payoutDetails.size() <= 300 &&
+             data.status is string && data.status in ['PENDING', 'SUCCESS', 'REJECTED'] &&
+             data.adminNote is string && data.adminNote.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdMobConfig(data) {
+      return data.adsEnabled is bool &&
+             data.appId is string && data.appId.size() <= 120 &&
+             data.appOpenUnitId is string && data.appOpenUnitId.size() <= 120 &&
+             data.anchoredAdaptiveBannerUnitId is string && data.anchoredAdaptiveBannerUnitId.size() <= 120 &&
+             data.fixedSizeBannerUnitId is string && data.fixedSizeBannerUnitId.size() <= 120 &&
+             data.rewardedUnitId is string && data.rewardedUnitId.size() <= 120 &&
+             data.interstitialUnitId is string && data.interstitialUnitId.size() <= 120 &&
+             data.rewardedInterstitialUnitId is string && data.rewardedInterstitialUnitId.size() <= 120 &&
+             data.nativeUnitId is string && data.nativeUnitId.size() <= 120 &&
+             data.supportEmail is string && data.supportEmail.size() <= 120 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppSettings(data) {
+      return data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60 &&
+             data.appLogoPreset is string && data.appLogoPreset.size() >= 1 && data.appLogoPreset.size() <= 40 &&
+             data.appLogoUrl is string && data.appLogoUrl.size() <= 300 &&
+             data.coinsPerRupee is int && data.coinsPerRupee >= 1 && data.coinsPerRupee <= 100000 &&
+             data.minWithdrawalRupees is int && data.minWithdrawalRupees >= 1 && data.minWithdrawalRupees <= 100000 &&
+             data.maxWithdrawalRupees is int && data.maxWithdrawalRupees >= data.minWithdrawalRupees && data.maxWithdrawalRupees <= 1000000 &&
+             (!('referralBonusCoins' in data) || (data.referralBonusCoins is int && data.referralBonusCoins >= 1 && data.referralBonusCoins <= 100000)) &&
+             (!('referralShareUrl' in data) || (data.referralShareUrl is string && data.referralShareUrl.size() <= 400)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().accountStatus == 'ACTIVE' &&
+                       incoming().coinBalance == 0 &&
+                       incoming().totalCoinsEarned == 0 &&
+                       incoming().totalCoinsSpent == 0 &&
+                       incoming().totalWithdrawnRupees == 0 &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'displayName',
+                         'coinBalance', 'totalCoinsEarned', 'totalCoinsSpent', 'totalWithdrawnRupees',
+                         'currentLevel', 'bestLevel', 'freeHints', 'bestCombo',
+                         'accountStatus', 'completedLevelIds', 'claimedLevelIds', 'pendingRewardLevel',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName',
+                         'coinBalance', 'totalCoinsEarned', 'totalCoinsSpent', 'totalWithdrawnRupees',
+                         'currentLevel', 'bestLevel', 'freeHints', 'bestCombo',
+                         'accountStatus', 'completedLevelIds', 'claimedLevelIds', 'pendingRewardLevel',
+                         'deviceId', 'referralCode', 'referredBy', 'referredByCode',
+                         'referralCount', 'referralEarningsCoins', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (!('deviceId' in incoming()) ||
+                         incoming().deviceId == '' ||
+                         (isValidId(incoming().deviceId) &&
+                           (!exists(/databases/$(database)/documents/device_registrations/$(incoming().deviceId)) ||
+                             get(/databases/$(database)/documents/device_registrations/$(incoming().deviceId)).data.ownerUid == request.auth.uid)
+                         )
+                       ) &&
+                       isValidUserAccount(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'accountStatus', 'coinBalance', 'totalCoinsEarned',
+                             'totalCoinsSpent', 'totalWithdrawnRupees', 'updatedAt'
+                           ])
+                         ) ||
+                         (isOwner(userId) &&
+                           existing().accountStatus == 'ACTIVE' &&
+                           incoming().accountStatus == existing().accountStatus &&
+                           (!('referredBy' in existing()) || existing().referredBy == '' || incoming().referredBy == existing().referredBy) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'email', 'deviceId',
+                             'referralCode', 'referredBy', 'referredByCode',
+                             'referralCount', 'referralEarningsCoins',
+                             'coinBalance', 'totalCoinsEarned', 'totalCoinsSpent',
+                             'currentLevel', 'bestLevel', 'freeHints', 'bestCombo',
+                             'completedLevelIds', 'claimedLevelIds', 'pendingRewardLevel',
+                             'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // --- Subcollection: /users/{userId}/transactions/{transactionId} ---
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(transactionId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'transactionType', 'title',
+                           'levelNumber', 'coinAmount', 'status', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'transactionType', 'title',
+                           'levelNumber', 'coinAmount', 'status', 'createdAt'
+                         ]) &&
+                         isValidWalletTransaction(incoming()) && (
+                           isAdmin() ||
+                           (isOwner(userId) &&
+                             incoming().transactionType in [
+                               'LEVEL_REWARD', 'HINT_SPEND', 'CONTINUE_SPEND', 'WITHDRAWAL_DEBIT', 'REFERRAL_BONUS'
+                             ]
+                           )
+                         );
+
+        allow update: if isValidId(userId) &&
+                         isValidId(transactionId) &&
+                         isAdmin() &&
+                         isValidWalletTransaction(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+        allow delete: if isValidId(userId) && isValidId(transactionId) && (
+                           isAdmin() ||
+                           (isOwner(userId) && existing().createdAt < request.time - duration.value(30, 'd'))
+                         );
+      }
+
+      // --- Subcollection: /users/{userId}/bank_accounts/{bankId} ---
+      match /bank_accounts/{bankId} {
+        allow get: if isValidId(userId) && isValidId(bankId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(bankId) &&
+                         isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'holderName', 'accountNumber', 'ifscCode', 'bankName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'holderName', 'accountNumber', 'ifscCode', 'bankName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBankAccount(incoming()) &&
+                         exists(/databases/$(database)/documents/users/$(userId)) &&
+                         get(/databases/$(database)/documents/users/$(userId)).data.accountStatus == 'ACTIVE';
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(bankId) &&
+                         isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly([
+                           'userId', 'holderName', 'accountNumber', 'ifscCode', 'bankName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBankAccount(incoming());
+
+        allow delete: if isValidId(userId) && isValidId(bankId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // --- Collection: /withdrawals/{withdrawalId} ---
+    match /withdrawals/{withdrawalId} {
+      allow get: if isValidId(withdrawalId) &&
+                    isSignedIn() &&
+                    (existing().userId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(withdrawalId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().adminNote == '' &&
+                       incoming().keys().hasAll([
+                         'userId', 'userEmail', 'userName',
+                         'coinsDeducted', 'amountRupees', 'payoutMethod',
+                         'payoutDetails', 'status', 'adminNote', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userEmail', 'userName',
+                         'coinsDeducted', 'amountRupees', 'payoutMethod',
+                         'payoutDetails', 'bankHolderName', 'bankAccountNumber',
+                         'bankIfscCode', 'bankName', 'status', 'adminNote', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidWithdrawalCreate(incoming()) &&
+                       exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE';
+
+      allow update: if isSignedIn() &&
+                       isValidId(withdrawalId) &&
+                       isValidWithdrawalUpdate(incoming()) &&
+                       isAdmin() &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().coinsDeducted == existing().coinsDeducted &&
+                       incoming().amountRupees == existing().amountRupees &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isValidId(withdrawalId) && (
+                         isAdmin() ||
+                         (isSignedIn() &&
+                           existing().userId == request.auth.uid &&
+                           existing().status in ['SUCCESS', 'REJECTED'] &&
+                           existing().createdAt < request.time - duration.value(30, 'd')
+                         )
+                       );
+    }
+
+    // --- Collection: /app_config/{configId} ---
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && configId in ['admob', 'settings'] && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(configId) &&
+                               isAdmin() && (
+                                 (configId == 'admob' &&
+                                   incoming().keys().hasAll([
+                                     'adsEnabled', 'appId', 'appOpenUnitId',
+                                     'anchoredAdaptiveBannerUnitId', 'fixedSizeBannerUnitId',
+                                     'rewardedUnitId', 'interstitialUnitId',
+                                     'rewardedInterstitialUnitId', 'nativeUnitId',
+                                     'supportEmail', 'updatedAt'
+                                   ]) &&
+                                   incoming().keys().hasOnly([
+                                     'adsEnabled', 'appId', 'appOpenUnitId',
+                                     'anchoredAdaptiveBannerUnitId', 'fixedSizeBannerUnitId',
+                                     'rewardedUnitId', 'interstitialUnitId',
+                                     'rewardedInterstitialUnitId', 'nativeUnitId',
+                                     'supportEmail', 'updatedAt'
+                                   ]) &&
+                                   isValidAdMobConfig(incoming())
+                                 ) ||
+                                 (configId == 'settings' &&
+                                   incoming().keys().hasAll([
+                                     'appName', 'appLogoPreset', 'appLogoUrl',
+                                     'coinsPerRupee', 'minWithdrawalRupees', 'maxWithdrawalRupees',
+                                     'updatedAt'
+                                   ]) &&
+                                   incoming().keys().hasOnly([
+                                     'appName', 'appLogoPreset', 'appLogoUrl',
+                                     'coinsPerRupee', 'minWithdrawalRupees', 'maxWithdrawalRupees',
+                                     'referralBonusCoins', 'referralShareUrl', 'updatedAt'
+                                   ]) &&
+                                   isValidAppSettings(incoming())
+                                 )
+                               );
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /device_registrations/{deviceId} ---
+    // Single-account-per-device lock: first signup claims deviceId; no second account can claim it.
+    match /device_registrations/{deviceId} {
+      allow get: if isSignedIn() && isValidId(deviceId);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       incoming().deviceId == deviceId &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['deviceId', 'ownerUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['deviceId', 'ownerUid', 'createdAt']) &&
+                       isValidDeviceRegistration(incoming()) &&
+                       !exists(/databases/$(database)/documents/device_registrations/$(deviceId));
+
+      allow update: if false;
+      allow delete: if isValidId(deviceId) && isAdmin();
+    }
+
+    // --- Collection: /support_chats/{userId} ---
+    match /support_chats/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (isOwner(userId) || isAdmin()) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'userName', 'userEmail', 'lastMessageText',
+                         'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'userEmail', 'lastMessageText',
+                         'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSupportChat(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (isOwner(userId) || isAdmin()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'userEmail', 'lastMessageText',
+                         'lastSenderRole', 'unreadByAdmin', 'unreadByUser', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSupportChat(incoming());
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /messages/{messageId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(messageId) &&
+                         incoming().userId == userId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'senderUid', 'senderRole', 'senderName',
+                           'text', 'imageBase64', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'senderUid', 'senderRole', 'senderName',
+                           'text', 'imageBase64', 'createdAt'
+                         ]) &&
+                         isValidSupportMessage(incoming()) && (
+                           (isOwner(userId) && (
+                             incoming().senderRole == 'USER' ||
+                             (incoming().senderRole == 'BOT' && incoming().imageBase64 == '')
+                           )) ||
+                           (isAdmin() && incoming().senderRole == 'ADMIN')
+                         );
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(messageId) && isAdmin();
+      }
+    }
+
+    // --- Collection: /referral_codes/{code} ---
+    match /referral_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(code) &&
+                       incoming().code == code &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['code', 'ownerUid', 'ownerName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'ownerUid', 'ownerName', 'createdAt']) &&
+                       isValidReferralCode(incoming()) &&
+                       !exists(/databases/$(database)/documents/referral_codes/$(code));
+
+      allow update: if false;
+      allow delete: if isValidId(code) && isAdmin();
+    }
+
+    // --- Collection: /referrals/{claimedByUid} ---
+    // Single-use referral claim receipt awarding 200 coins to both users.
+    match /referrals/{claimedByUid} {
+      allow get: if isValidId(claimedByUid) &&
+                    isSignedIn() &&
+                    (isOwner(claimedByUid) || existing().referrerUid == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (
+                    isAdmin() ||
+                    resource.data.referrerUid == request.auth.uid ||
+                    resource.data.claimedByUid == request.auth.uid
+                  );
+
+      allow create: if isSignedIn() &&
+                       isValidId(claimedByUid) &&
+                       isOwner(claimedByUid) &&
+                       incoming().claimedByUid == request.auth.uid &&
+                       incoming().referrerUid != request.auth.uid &&
+                       incoming().rewardCoins == configuredReferralBonusCoins() &&
+                       incoming().referrerRewardCredited == false &&
+                       incoming().keys().hasAll([
+                         'claimedByUid', 'claimedByName', 'referrerUid', 'referralCode',
+                         'rewardCoins', 'referrerRewardCredited', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'claimedByUid', 'claimedByName', 'referrerUid', 'referralCode',
+                         'rewardCoins', 'referrerRewardCredited', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidReferralClaim(incoming()) &&
+                       !exists(/databases/$(database)/documents/referrals/$(claimedByUid)) &&
+                       exists(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)) &&
+                       get(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)).data.ownerUid == incoming().referrerUid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(claimedByUid) &&
+                       isValidReferralClaim(incoming()) &&
+                       incoming().claimedByUid == existing().claimedByUid &&
+                       incoming().referrerUid == existing().referrerUid &&
+                       incoming().referralCode == existing().referralCode &&
+                       incoming().rewardCoins == existing().rewardCoins &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (existing().referrerUid == request.auth.uid &&
+                           existing().referrerRewardCredited == false &&
+                           incoming().referrerRewardCredited == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['referrerRewardCredited', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isValidId(claimedByUid) && isAdmin();
+    }
+
+    // --- Collection: /admins/{adminUid} ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(adminUid) &&
+                               isAdmin() &&
+                               incoming().keys().hasAll(['email', 'createdAt']) &&
+                               incoming().keys().hasOnly(['email', 'createdAt']) &&
+                               isValidAdminMember(incoming());
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+  }
+}

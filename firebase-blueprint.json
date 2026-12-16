@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated player account, puzzle progress, wallet balance, and admin block status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "coinBalance": { "type": "integer" },
+        "totalCoinsEarned": { "type": "integer" },
+        "totalCoinsSpent": { "type": "integer" },
+        "totalWithdrawnRupees": { "type": "integer" },
+        "currentLevel": { "type": "integer" },
+        "bestLevel": { "type": "integer" },
+        "freeHints": { "type": "integer" },
+        "bestCombo": { "type": "integer" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "BLOCKED"] },
+        "completedLevelIds": { "type": "array" },
+        "claimedLevelIds": { "type": "array" },
+        "pendingRewardLevel": { "type": "integer" },
+        "deviceId": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referredBy": { "type": "string" },
+        "referredByCode": { "type": "string" },
+        "referralCount": { "type": "integer" },
+        "referralEarningsCoins": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "email", "displayName",
+        "coinBalance", "totalCoinsEarned", "totalCoinsSpent", "totalWithdrawnRupees",
+        "currentLevel", "bestLevel", "freeHints", "bestCombo",
+        "accountStatus", "completedLevelIds", "claimedLevelIds", "pendingRewardLevel",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DeviceRegistration": {
+      "title": "DeviceRegistration",
+      "description": "Immutable one-account-per-device binding preventing multiple signups on the same device.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "ownerUid", "createdAt"]
+    },
+    "SupportChat": {
+      "title": "SupportChat",
+      "description": "Per-user support conversation metadata between user and admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderRole": { "type": "string", "enum": ["USER", "ADMIN", "BOT"] },
+        "unreadByAdmin": { "type": "integer" },
+        "unreadByUser": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userName", "userEmail", "lastMessageText",
+        "lastSenderRole", "unreadByAdmin", "unreadByUser", "createdAt", "updatedAt"
+      ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Individual text and/or compressed image message inside a support chat thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["USER", "ADMIN", "BOT"] },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderUid", "senderRole", "senderName", "text", "imageBase64", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Unique referral code mapping to its owning user UID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "ownerName", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "Single-use referral claim record crediting 200 coins to both referred user and referrer.",
+      "type": "object",
+      "properties": {
+        "claimedByUid": { "type": "string" },
+        "claimedByName": { "type": "string" },
+        "referrerUid": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "rewardCoins": { "type": "integer" },
+        "referrerRewardCredited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "claimedByUid", "claimedByName", "referrerUid", "referralCode",
+        "rewardCoins", "referrerRewardCredited", "createdAt", "updatedAt"
+      ]
+    },
+    "BankAccount": {
+      "title": "BankAccount",
+      "description": "User saved bank account for withdrawals.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "holderName": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "ifscCode": { "type": "string" },
+        "bankName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "holderName", "accountNumber", "ifscCode", "bankName", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable coin ledger record for rewards, hints, withdrawals, and admin adjustments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "transactionType": {
+          "type": "string",
+          "enum": [
+            "LEVEL_REWARD", "HINT_SPEND", "CONTINUE_SPEND",
+            "WITHDRAWAL_DEBIT", "WITHDRAWAL_REFUND", "ADMIN_CREDIT", "ADMIN_DEBIT",
+            "REFERRAL_BONUS"
+          ]
+        },
+        "title": { "type": "string" },
+        "levelNumber": { "type": "integer" },
+        "coinAmount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["COMPLETED", "PENDING", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "transactionType", "title", "levelNumber", "coinAmount", "status", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "User coin-to-INR bank withdrawal request validated against live AppSettings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "coinsDeducted": { "type": "integer" },
+        "amountRupees": { "type": "integer" },
+        "payoutMethod": { "type": "string", "enum": ["UPI", "PAYTM", "BANK"] },
+        "payoutDetails": { "type": "string" },
+        "bankHolderName": { "type": "string" },
+        "bankAccountNumber": { "type": "string" },
+        "bankIfscCode": { "type": "string" },
+        "bankName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "SUCCESS", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userEmail", "userName", "coinsDeducted", "amountRupees",
+        "payoutMethod", "payoutDetails", "status", "adminNote", "createdAt", "updatedAt"
+      ]
+    },
+    "AdMobConfig": {
+      "title": "AdMobConfig",
+      "description": "Admin-managed live AdMob master switch and all 7 Ad Unit IDs plus support email.",
+      "type": "object",
+      "properties": {
+        "adsEnabled": { "type": "boolean" },
+        "appId": { "type": "string" },
+        "appOpenUnitId": { "type": "string" },
+        "anchoredAdaptiveBannerUnitId": { "type": "string" },
+        "fixedSizeBannerUnitId": { "type": "string" },
+        "rewardedUnitId": { "type": "string" },
+        "interstitialUnitId": { "type": "string" },
+        "rewardedInterstitialUnitId": { "type": "string" },
+        "nativeUnitId": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adsEnabled", "appId", "appOpenUnitId", "anchoredAdaptiveBannerUnitId",
+        "fixedSizeBannerUnitId", "rewardedUnitId", "interstitialUnitId",
+        "rewardedInterstitialUnitId", "nativeUnitId", "supportEmail", "updatedAt"
+      ]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Admin-managed live branding, coin-to-rupee conversion rate, withdrawal limits, referral bonus coins, and share URL.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string" },
+        "appLogoPreset": { "type": "string" },
+        "appLogoUrl": { "type": "string" },
+        "coinsPerRupee": { "type": "integer" },
+        "minWithdrawalRupees": { "type": "integer" },
+        "maxWithdrawalRupees": { "type": "integer" },
+        "referralBonusCoins": { "type": "integer" },
+        "referralShareUrl": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "appName", "appLogoPreset", "appLogoUrl",
+        "coinsPerRupee", "minWithdrawalRupees", "maxWithdrawalRupees", "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Trusted Firestore admin registry document keyed by admin UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Per-user account, wallet, progress, deviceId, and moderation status."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Per-user coin transaction ledger."
+    },
+    "/users/{userId}/bank_accounts/{bankId}": {
+      "schema": { "$ref": "#/entities/BankAccount" },
+      "description": "Per-user saved bank accounts for withdrawals."
+    },
+    "/device_registrations/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRegistration" },
+      "description": "Single-account-per-device lock binding each deviceId to its first registered user UID."
+    },
+    "/support_chats/{userId}": {
+      "schema": { "$ref": "#/entities/SupportChat" },
+      "description": "User-to-Admin support chat thread summary and unread counters."
+    },
+    "/support_chats/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Real-time text, auto-reply, and compressed photo messages between user and admin."
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Publicly resolvable referral codes owned by registered users."
+    },
+    "/referrals/{claimedByUid}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "Single-use referral claim receipts awarding 200 bonus coins per referral."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Global withdrawal requests scoped by userId for users and full access for admins."
+    },
+    "/app_config/admob": {
+      "schema": { "$ref": "#/entities/AdMobConfig" },
+      "description": "Live remote AdMob master switch and 7 ad unit IDs."
+    },
+    "/app_config/settings": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Live remote app name, logo preset/url, coin conversion rate, and withdrawal limits."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Additional admin user UIDs."
+    }
+  }
+}

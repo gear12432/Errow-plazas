@@ -1,0 +1,195 @@
+package com.example.game
+
+import androidx.compose.runtime.Immutable
+import com.example.data.WalletSnapshot
+import com.example.ui.theme.PlazaThemeOption
+
+@Immutable
+data class GridCell(val row: Int, val col: Int)
+
+enum class ArrowDirection(val dRow: Int, val dCol: Int) {
+    UP(-1, 0),
+    RIGHT(0, 1),
+    DOWN(1, 0),
+    LEFT(0, -1)
+}
+
+@Immutable
+data class SnakeArrow(
+    val id: Long,
+    val cells: List<GridCell>,
+    val headDirection: ArrowDirection,
+    val isLaunching: Boolean = false
+) {
+    val head: GridCell get() = cells.last()
+    val tail: GridCell get() = cells.first()
+}
+
+/**
+ * Exact 11 Dynamic Puzzle Board Shapes in Level 1..11 sequence (repeating after Level 11).
+ */
+enum class MazeShape(val displayName: String) {
+    SQUARE("Square"),
+    CIRCLE("Circle"),
+    SEMICIRCLE("Semicircle"),
+    TRIANGLE("Triangle"),
+    STAR("Star"),
+    HEART("Heart"),
+    DIAMOND("Diamond"),
+    PENTAGON("Pentagon"),
+    HEXAGON("Hexagon"),
+    SPEECH_BUBBLE("Speech Bubble"),
+    OCTAGON("Octagon");
+
+    companion object {
+        fun forLevel(level: Int): MazeShape {
+            val idx = ((level.coerceAtLeast(1) - 1) % entries.size)
+            return entries[idx]
+        }
+    }
+}
+
+enum class DifficultyTier(val label: String) {
+    EASY("Easy"),
+    MEDIUM("Medium"),
+    HARD("Hard"),
+    VERY_HARD("Very Hard"),
+    ADVANCED("Advanced");
+
+    companion object {
+        fun forLevel(level: Int): DifficultyTier = when {
+            level <= 10 -> EASY
+            level <= 20 -> MEDIUM
+            level <= 30 -> HARD
+            level <= 50 -> VERY_HARD
+            else -> ADVANCED
+        }
+    }
+}
+
+@Immutable
+data class BlockedPulse(
+    val arrowId: Long,
+    val bumpCells: Float,
+    val nonce: Long
+)
+
+@Immutable
+data class FloatingCoinEvent(
+    val id: Long,
+    val amount: Int,
+    val label: String
+)
+
+@Immutable
+data class CompletedMazeSnapshot(
+    val rows: Int,
+    val cols: Int,
+    val shape: MazeShape,
+    val arrows: List<SnakeArrow>
+)
+
+@Immutable
+data class LevelRewardSummary(
+    val levelNumber: Int,
+    val levelId: String,
+    val shape: MazeShape,
+    val difficulty: DifficultyTier,
+    val rewardCoins: Int,
+    val stars: Int,
+    val arrowsCleared: Int,
+    val isRewardClaimed: Boolean,
+    val isClaiming: Boolean = false,
+    val justCreditedNonce: Long = 0L,
+    val snapshot: CompletedMazeSnapshot
+)
+
+enum class GameScreen {
+    START,
+    PLAYING,
+    WALLET,
+    WITHDRAW,
+    ADD_BANK,
+    HISTORY,
+    SUPPORT_CHAT,
+    REFER_EARN
+}
+
+enum class GameStatus {
+    ACTIVE,
+    LAYER_TRANSITION,
+    LEVEL_COMPLETE,
+    GAME_OVER
+}
+
+@Immutable
+data class ErrowGameUiState(
+    val screen: GameScreen = GameScreen.START,
+    val previousScreenBeforeWallet: GameScreen = GameScreen.START,
+    val previousScreenBeforeChat: GameScreen = GameScreen.START,
+    val previousScreenBeforeReferral: GameScreen = GameScreen.START,
+    val isCheckingDeviceGuard: Boolean = true,
+    val deviceLimitBlockedMessage: String? = null,
+    val userEmail: String = "",
+    val userDisplayName: String = "Player",
+    val accountStatus: String = "ACTIVE",
+    val referralCode: String = "",
+    val referredByCode: String = "",
+    val referralCount: Int = 0,
+    val referralEarningsCoins: Int = 0,
+    val referredFriends: List<com.example.firebase.ReferralClaimDoc> = emptyList(),
+    val isApplyingReferral: Boolean = false,
+    val referralFeedback: String? = null,
+    val referralFeedbackIsError: Boolean = false,
+    val totalWithdrawnRupees: Int = 0,
+    val withdrawals: List<com.example.firebase.WithdrawalRequestDoc> = emptyList(),
+    val adMobConfig: com.example.firebase.AdMobConfigDoc = com.example.firebase.AdMobConfigDoc(),
+    val appSettings: com.example.firebase.AppSettingsDoc = com.example.firebase.AppSettingsDoc(),
+    val bankAccounts: List<com.example.firebase.BankAccountDoc> = emptyList(),
+    val selectedBankId: String? = null,
+    val isSavingBank: Boolean = false,
+    val bankFormFeedback: String? = null,
+    val bankFormFeedbackIsError: Boolean = false,
+    val supportChat: com.example.firebase.SupportChatDoc? = null,
+    val supportMessages: List<com.example.firebase.SupportMessageDoc> = emptyList(),
+    val isSendingSupportMessage: Boolean = false,
+    val supportChatError: String? = null,
+    val isSubmittingWithdrawal: Boolean = false,
+    val withdrawalFeedback: String? = null,
+    val withdrawalFeedbackIsError: Boolean = false,
+    val level: Int = 1,
+    val bestLevel: Int = 1,
+    val difficulty: DifficultyTier = DifficultyTier.EASY,
+    val shape: MazeShape = MazeShape.SQUARE,
+    val currentLayer: Int = 1,
+    val totalLayers: Int = 2,
+    val rows: Int = 10,
+    val cols: Int = 10,
+    val maskCells: List<GridCell> = emptyList(),
+    val arrows: List<SnakeArrow> = emptyList(),
+    val initialLayerArrows: List<SnakeArrow> = emptyList(),
+    val totalArrowsInLayer: Int = 15,
+    val clearedInLayer: Int = 0,
+    val totalClearedInLevel: Int = 0,
+    val lives: Int = 3,
+    val maxLives: Int = 3,
+    val wallet: WalletSnapshot = WalletSnapshot(),
+    val freeHints: Int = 3,
+    val combo: Int = 0,
+    val bestCombo: Int = 0,
+    val showGridGuides: Boolean = false,
+    val hintArrowId: Long? = null,
+    val blockedPulse: BlockedPulse? = null,
+    val floatingCoins: List<FloatingCoinEvent> = emptyList(),
+    val status: GameStatus = GameStatus.ACTIVE,
+    val rewardSummary: LevelRewardSummary? = null,
+    val showRewardDialog: Boolean = false,
+    val pendingRewardLevel: Int? = null,
+    val layerGenerationId: Long = 1L,
+    val soundEnabled: Boolean = true,
+    val themeOption: PlazaThemeOption = PlazaThemeOption.CLASSIC_CLEAN,
+    val showThemeDialog: Boolean = false,
+    val bannerNotice: String? = null
+) {
+    val coins: Int get() = wallet.totalCoinBalance
+}

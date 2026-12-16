@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Admin Shield Emblem -->
+    <path
+        android:fillColor="#1D9BF0"
+        android:pathData="M54,22 L78,31 V53 C78,68 67,80 54,86 C41,80 30,68 30,53 V31 Z" />
+    <!-- Inner Navy Shield -->
+    <path
+        android:fillColor="#0F294D"
+        android:pathData="M54,28 L72,35 V52 C72,64 64,74 54,79 C44,74 36,64 36,52 V35 Z" />
+    <!-- Golden Arrow Plaza Symbol inside Shield -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M44,62 L44,47 L56,47 L56,41 L67,50 L56,59 L56,53 L50,53 L50,62 Z" />
+</vector>
