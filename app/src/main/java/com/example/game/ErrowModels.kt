@@ -107,6 +107,7 @@ data class LevelRewardSummary(
 enum class GameScreen {
     START,
     PLAYING,
+    LEVELS,
     WALLET,
     WITHDRAW,
     ADD_BANK,
@@ -115,7 +116,11 @@ enum class GameScreen {
     REFER_EARN,
     SPIN_WHEEL,
     SCRATCH_CARD,
-    DAILY_REWARD
+    DAILY_REWARD,
+    NOTIFICATIONS,
+    LEADERBOARD,
+    NEWS_LIST,
+    EARN_COINS
 }
 
 enum class GameStatus {
@@ -136,6 +141,8 @@ data class ErrowGameUiState(
     val deviceLimitBlockedMessage: String? = null,
     val userEmail: String = "",
     val userDisplayName: String = "Player",
+    val userPhotoUrl: String = "",
+    val userId: String = "",
     val accountStatus: String = "ACTIVE",
     val referralCode: String = "",
     val referredByCode: String = "",
@@ -159,6 +166,7 @@ data class ErrowGameUiState(
     val withdrawals: List<com.example.firebase.WithdrawalRequestDoc> = emptyList(),
     val adMobConfig: com.example.firebase.AdMobConfigDoc = com.example.firebase.AdMobConfigDoc(),
     val appSettings: com.example.firebase.AppSettingsDoc = com.example.firebase.AppSettingsDoc(),
+    val publishedAppUpdate: com.example.firebase.PublishedAppUpdateDoc = com.example.firebase.PublishedAppUpdateDoc(),
     val bankAccounts: List<com.example.firebase.BankAccountDoc> = emptyList(),
     val selectedBankId: String? = null,
     val isSavingBank: Boolean = false,
@@ -168,6 +176,14 @@ data class ErrowGameUiState(
     val supportMessages: List<com.example.firebase.SupportMessageDoc> = emptyList(),
     val isSendingSupportMessage: Boolean = false,
     val supportChatError: String? = null,
+    val leaderboardEntries: List<com.example.firebase.LeaderboardEntryDoc> = emptyList(),
+    val isLoadingLeaderboard: Boolean = true,
+    val announcements: List<com.example.firebase.AnnouncementDoc> = emptyList(),
+    val isLoadingAnnouncements: Boolean = true,
+    val notifications: List<com.example.firebase.UserNotificationDoc> = emptyList(),
+    val isLoadingNotifications: Boolean = true,
+    val selectedAnnouncement: com.example.firebase.AnnouncementDoc? = null,
+    val previousScreenBeforeSubPage: GameScreen = GameScreen.START,
     val isSubmittingWithdrawal: Boolean = false,
     val withdrawalFeedback: String? = null,
     val withdrawalFeedbackIsError: Boolean = false,
@@ -203,6 +219,11 @@ data class ErrowGameUiState(
     val soundEnabled: Boolean = true,
     val themeOption: PlazaThemeOption = PlazaThemeOption.CLASSIC_CLEAN,
     val showThemeDialog: Boolean = false,
+    val installedVersionCode: Long = 1L,
+    val installedVersionName: String = "1.0",
+    val installedPackageName: String = com.example.firebase.AppSettingsDoc.USER_APP_PACKAGE,
+    val dismissedOptionalVersionCode: Long? = null,
+    val appUpdateCheckError: String? = null,
     val bannerNotice: String? = null
 ) {
     val coins: Int get() = wallet.totalCoinBalance
@@ -212,4 +233,32 @@ data class ErrowGameUiState(
     val effectiveScratchesUsedToday: Int get() = if (scratchDayKey == todayUtcKey) scratchesUsedToday else 0
     val remainingScratchesToday: Int get() = (3 - effectiveScratchesUsedToday).coerceAtLeast(0)
     val isDailyRewardClaimedToday: Boolean get() = lastDailyClaimDay == todayUtcKey
+    val unreadNotificationsCount: Int
+        get() = notifications.count { !it.read } + (supportChat?.unreadByUser?.toInt()?.coerceAtLeast(0) ?: 0)
+    val playerBadgeTitle: String
+        get() = when {
+            bestLevel >= 50 -> "Grand Legend"
+            bestLevel >= 30 -> "Pro Champion"
+            bestLevel >= 15 -> "Arrow Master"
+            bestLevel >= 5 -> "Rising Star"
+            else -> "Rookie Player"
+        }
+    val totalXp: Int
+        get() = (wallet.totalCoinsEarned.coerceAtLeast(0) / 2) + (wallet.completedLevelIds.size * 120)
+    val requiredXpPerLevel: Int get() = 500
+    val currentXp: Int get() = totalXp % requiredXpPerLevel
+    val xpProgressFraction: Float
+        get() = (currentXp.toFloat() / requiredXpPerLevel.toFloat()).coerceIn(0f, 1f)
+    val appUpdateEvaluation: AppUpdateEvaluation
+        get() = AppUpdateEvaluator.evaluate(
+            settings = appSettings,
+            installed = InstalledAppVersion(
+                versionCode = installedVersionCode,
+                versionName = installedVersionName,
+                packageName = installedPackageName
+            ),
+            dismissedOptionalVersionCode = dismissedOptionalVersionCode,
+            publishedUpdate = publishedAppUpdate,
+            updateCheckError = appUpdateCheckError
+        )
 }

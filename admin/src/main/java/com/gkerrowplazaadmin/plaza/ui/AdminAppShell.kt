@@ -1,5 +1,6 @@
 package com.gkerrowplazaadmin.plaza.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +20,9 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +74,16 @@ fun AdminAppShell(
         }
     }
 
+    BackHandler(
+        enabled = activeChatUserId != null || activeUserDetails != null || uiState.activeSection != AdminSection.DASHBOARD
+    ) {
+        when {
+            activeChatUserId != null -> viewModel.onCloseUserChat()
+            activeUserDetails != null -> viewModel.onCloseUserDetails()
+            else -> viewModel.onSelectSection(AdminSection.DASHBOARD)
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = activeUserDetails == null && activeChatUserId == null,
@@ -105,7 +118,9 @@ fun AdminAppShell(
                     Triple(AdminSection.USERS, Icons.Rounded.Group, "drawer_users_item"),
                     Triple(AdminSection.WITHDRAWALS, Icons.Rounded.CurrencyRupee, "drawer_withdrawals_item"),
                     Triple(AdminSection.ADMOB, Icons.Rounded.Campaign, "drawer_admob_item"),
+                    Triple(AdminSection.NEWS, Icons.Rounded.Newspaper, "drawer_news_item"),
                     Triple(AdminSection.CONTACT_US, Icons.Rounded.Email, "drawer_contact_us_item"),
+                    Triple(AdminSection.APP_UPDATE, Icons.Rounded.SystemUpdate, "drawer_app_update_item"),
                     Triple(AdminSection.SETTINGS, Icons.Rounded.Settings, "drawer_settings_item")
                 )
 
@@ -282,6 +297,13 @@ fun AdminAppShell(
                             onSave = viewModel::onSaveAdMobConfig
                         )
 
+                        AdminSection.NEWS -> AdminNewsPanel(
+                            announcements = uiState.announcements,
+                            isBusy = uiState.isBusy,
+                            onSaveAnnouncement = viewModel::onSaveAnnouncement,
+                            onDeleteAnnouncement = viewModel::onDeleteAnnouncement
+                        )
+
                         AdminSection.CONTACT_US -> AdminContactUsPanel(
                             supportChats = uiState.supportChats,
                             totalUnreadChats = uiState.totalUnreadAdminChats,
@@ -291,9 +313,21 @@ fun AdminAppShell(
                             onSaveSupportEmail = viewModel::onSaveSupportEmail
                         )
 
+                        AdminSection.APP_UPDATE -> AdminAppUpdatePanel(
+                            settings = uiState.appSettings,
+                            diagnostics = uiState.updateDiagnostics,
+                            isBusy = uiState.isBusy,
+                            onPublishUpdate = viewModel::onPublishAppUpdate,
+                            onSaveDraftUpdate = viewModel::onSaveDraftAppUpdate,
+                            onUnpublishUpdate = viewModel::onUnpublishAppUpdate,
+                            onVerifyConnection = viewModel::onVerifyAppUpdateConnection,
+                            onShowNotice = viewModel::showToastMessage
+                        )
+
                         AdminSection.SETTINGS -> AdminSettingsPanel(
                             settings = uiState.appSettings,
                             isBusy = uiState.isBusy,
+                            onOpenAppUpdate = { viewModel.onSelectSection(AdminSection.APP_UPDATE) },
                             onSave = viewModel::onSaveAppSettings
                         )
                     }

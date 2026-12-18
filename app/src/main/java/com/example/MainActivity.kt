@@ -15,14 +15,20 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -30,10 +36,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ads.AdMobManager
 import com.example.data.GamePreferencesRepository
+import com.example.firebase.AppSettingsDoc
 import com.example.firebase.FirestoreGameRepository
+import com.example.firebase.PublishedAppUpdateDoc
 import com.example.firebase.authStateFlow
 import com.example.firebase.findActivity
 import com.example.firebase.signOutGoogle
+import com.example.game.AppUpdateEvaluator
 import com.example.game.ErrowGameUiState
 import com.example.game.ErrowGameViewModel
 import com.example.game.GameScreen
@@ -49,7 +58,12 @@ import com.example.ui.screens.CoinWalletScreen
 import com.example.ui.screens.DailyRewardScreen
 import com.example.ui.screens.DeviceAlreadyRegisteredScreen
 import com.example.ui.screens.DeviceCheckingScreen
+import com.example.ui.screens.EarnCoinsScreen
 import com.example.ui.screens.GamePlayScreen
+import com.example.ui.screens.LeaderboardScreen
+import com.example.ui.screens.LevelsScreen
+import com.example.ui.screens.NewsScreen
+import com.example.ui.screens.NotificationScreen
 import com.example.ui.screens.ReferEarnScreen
 import com.example.ui.screens.ScratchCardScreen
 import com.example.ui.screens.SpinWheelScreen
@@ -88,8 +102,55 @@ class MainActivity : ComponentActivity() {
                     val lightStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                     enableEdgeToEdge(statusBarStyle = lightStyle, navigationBarStyle = lightStyle)
                 }
+                val appContext = context.applicationContext
+                val publicRepo = remember(appContext) { FirestoreGameRepository(appContext) }
+                var publicUpdateDoc by remember { mutableStateOf(PublishedAppUpdateDoc()) }
+                var installedVer by remember {
+                    mutableStateOf(AppUpdateEvaluator.readInstalledAppVersion(appContext))
+                }
+                var dismissedPublicOptCode by remember { mutableStateOf<Long?>(null) }
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                LaunchedEffect(publicRepo) {
+                    publicRepo.observePublishedAppUpdate().collect { doc ->
+                        publicUpdateDoc = doc
+                    }
+                }
+                DisposableEffect(lifecycleOwner, publicRepo) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME) {
+                            installedVer = AppUpdateEvaluator.readInstalledAppVersion(appContext)
+                            scope.launch {
+                                publicRepo.fetchPublishedAppUpdateOnce(includeSettingsFallback = false)
+                                    .onSuccess { doc ->
+                                        publicUpdateDoc = doc
+                                    }
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                val preLoginEval = remember(publicUpdateDoc, installedVer, dismissedPublicOptCode) {
+                    AppUpdateEvaluator.evaluate(
+                        settings = AppSettingsDoc(),
+                        installed = installedVer,
+                        dismissedOptionalVersionCode = dismissedPublicOptCode,
+                        publishedUpdate = publicUpdateDoc
+                    )
+                }
+
                 ErrowPlazaTheme(themeOption = PlazaThemeOption.CLASSIC_CLEAN) {
-                    AuthScreen(onAuthSuccess = {})
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AuthScreen(onAuthSuccess = {})
+                        if (preLoginEval.shouldShowDialog) {
+                            AppUpdateDialog(
+                                evaluation = preLoginEval,
+                                onDismissOptional = { dismissedPublicOptCode = preLoginEval.latestVersionCode }
+                            )
+                        }
+                    }
                 }
             } else {
                 val signedInUser = currentUser!!
@@ -112,7 +173,15 @@ class MainActivity : ComponentActivity() {
                     val uiState by gameViewModel.uiState.collectAsStateWithLifecycle()
                     val nativeAd by gameViewModel.nativeAd.collectAsStateWithLifecycle()
 
-                    val useDarkSystemBarIcons = !uiState.themeOption.isDark
+                    val hasDarkBlueHeader = uiState.screen in setOf(
+                        GameScreen.START,
+                        GameScreen.LEVELS,
+                        GameScreen.NOTIFICATIONS,
+                        GameScreen.LEADERBOARD,
+                        GameScreen.NEWS_LIST,
+                        GameScreen.EARN_COINS
+                    )
+                    val useDarkSystemBarIcons = !uiState.themeOption.isDark && !hasDarkBlueHeader
                     LaunchedEffect(useDarkSystemBarIcons) {
                         val style = if (useDarkSystemBarIcons) {
                             SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -120,6 +189,18 @@ class MainActivity : ComponentActivity() {
                             SystemBarStyle.dark(Color.TRANSPARENT)
                         }
                         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                    }
+
+                    // Refresh installed PackageInfo & Firebase published update config on start and resume
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(lifecycleOwner, gameViewModel) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME) {
+                                gameViewModel.refreshAppUpdateState()
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                     }
 
                     // Show App Open Ad once per session if Admin has ads enabled
@@ -191,17 +272,71 @@ private fun ErrowPlazaApp(
                         uiState = uiState,
                         nativeAd = nativeAd,
                         onStartGame = viewModel::onStartGame,
-                        onRetryFresh = viewModel::onStartScreenRetry,
+                        onOpenLevels = viewModel::onOpenLevels,
                         onOpenTheme = viewModel::onOpenThemeDialog,
                         onOpenWallet = viewModel::onOpenWallet,
+                        onOpenEarnCoins = viewModel::onOpenEarnCoins,
+                        onOpenHistory = viewModel::onOpenHistory,
+                        onOpenNotifications = viewModel::onOpenNotifications,
+                        onOpenLeaderboard = viewModel::onOpenLeaderboard,
+                        onOpenNewsList = viewModel::onOpenNewsList,
                         onOpenReferral = viewModel::onOpenReferral,
                         onOpenSupportChat = viewModel::onOpenSupportChat,
                         onOpenSpinWheel = viewModel::onOpenSpinWheel,
                         onOpenScratchCard = viewModel::onOpenScratchCard,
                         onOpenDailyReward = viewModel::onOpenDailyReward,
-                        onReopenPendingReward = viewModel::onReopenPendingReward,
-                        onToggleSound = viewModel::onToggleSound,
-                        onSignOut = onSignOut
+                        onClaimDailyQuick = viewModel::onClaimDailyReward,
+                        onReopenPendingReward = viewModel::onReopenPendingReward
+                    )
+
+                    GameScreen.LEVELS -> LevelsScreen(
+                        currentLevel = uiState.level,
+                        bestLevel = uiState.bestLevel,
+                        completedLevelIds = uiState.wallet.completedLevelIds,
+                        onSelectLevel = viewModel::onPlaySelectedLevel,
+                        onBack = viewModel::onCloseSubPage
+                    )
+
+                    GameScreen.NOTIFICATIONS -> NotificationScreen(
+                        notifications = uiState.notifications,
+                        isLoading = uiState.isLoadingNotifications,
+                        unreadSupportMessages = uiState.supportChat?.unreadByUser ?: 0L,
+                        onMarkRead = viewModel::onMarkNotificationRead,
+                        onMarkAllRead = viewModel::onMarkAllNotificationsRead,
+                        onOpenSupportChat = viewModel::onOpenSupportChat,
+                        onBack = viewModel::onCloseSubPage
+                    )
+
+                    GameScreen.LEADERBOARD -> LeaderboardScreen(
+                        entries = uiState.leaderboardEntries,
+                        currentUserId = uiState.userId,
+                        isLoading = uiState.isLoadingLeaderboard,
+                        onBack = viewModel::onCloseSubPage
+                    )
+
+                    GameScreen.NEWS_LIST -> NewsScreen(
+                        announcements = uiState.announcements,
+                        selectedAnnouncement = uiState.selectedAnnouncement,
+                        isLoading = uiState.isLoadingAnnouncements,
+                        onSelectAnnouncement = viewModel::onSelectAnnouncement,
+                        onBack = viewModel::onCloseSubPage
+                    )
+
+                    GameScreen.EARN_COINS -> EarnCoinsScreen(
+                        coinBalance = uiState.coins,
+                        coinsPerRupee = uiState.appSettings.safeCoinsPerRupee,
+                        currentLevel = uiState.level,
+                        remainingSpins = uiState.remainingSpinsToday,
+                        remainingScratches = uiState.remainingScratchesToday,
+                        dailyClaimed = uiState.isDailyRewardClaimedToday,
+                        referralBonusCoins = uiState.appSettings.safeReferralBonusCoins,
+                        onPlayGame = viewModel::onStartGame,
+                        onOpenDaily = viewModel::onOpenDailyReward,
+                        onOpenSpin = viewModel::onOpenSpinWheel,
+                        onOpenScratch = viewModel::onOpenScratchCard,
+                        onOpenReferral = viewModel::onOpenReferral,
+                        onOpenWallet = viewModel::onOpenWallet,
+                        onBack = viewModel::onCloseSubPage
                     )
 
                     GameScreen.PLAYING -> GamePlayScreen(
@@ -356,23 +491,28 @@ private fun ErrowPlazaApp(
             }
 
             if (uiState.showThemeDialog) {
+                val eval = uiState.appUpdateEvaluation
                 SettingsThemeDialog(
                     selectedTheme = uiState.themeOption,
                     soundEnabled = uiState.soundEnabled,
                     supportEmail = uiState.adMobConfig.supportEmail,
+                    updateCheckStatus = eval.updateCheckStatus,
                     onOpenSupportChat = viewModel::onOpenSupportChat,
                     onToggleSound = viewModel::onToggleSound,
                     onSelectTheme = viewModel::onSelectTheme,
-                    onDismiss = viewModel::onDismissThemeDialog
+                    onDismiss = viewModel::onDismissThemeDialog,
+                    onSignOut = {
+                        viewModel.onDismissThemeDialog()
+                        onSignOut()
+                    }
                 )
             }
 
-            if (uiState.appSettings.safeLatestVersionCode > BuildConfig.VERSION_CODE) {
+            val updateEval = uiState.appUpdateEvaluation
+            if (updateEval.shouldShowDialog) {
                 AppUpdateDialog(
-                    appName = uiState.appSettings.appName.ifBlank { "GK Errow plaza" },
-                    currentVersionCode = BuildConfig.VERSION_CODE,
-                    latestVersionCode = uiState.appSettings.safeLatestVersionCode,
-                    apkDownloadUrl = uiState.appSettings.apkDownloadUrl
+                    evaluation = updateEval,
+                    onDismissOptional = viewModel::onDismissOptionalUpdate
                 )
             }
         }

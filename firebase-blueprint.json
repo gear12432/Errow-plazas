@@ -220,12 +220,36 @@
         "referralBonusCoins": { "type": "integer" },
         "referralShareUrl": { "type": "string" },
         "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
         "apkDownloadUrl": { "type": "string" },
+        "updateMessage": { "type": "string" },
+        "forceUpdate": { "type": "boolean" },
+        "isUpdatePublished": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "appName", "appLogoPreset", "appLogoUrl",
         "coinsPerRupee", "minWithdrawalRupees", "maxWithdrawalRupees", "updatedAt"
+      ]
+    },
+    "AppUpdateConfig": {
+      "title": "AppUpdateConfig",
+      "description": "Dedicated Admin-published APK release metadata for Errow Plaza Game (com.gkerrowplaza.plaza).",
+      "type": "object",
+      "properties": {
+        "published": { "type": "boolean" },
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "integer" },
+        "apkUrl": { "type": "string" },
+        "updateMessage": { "type": "string" },
+        "forceUpdate": { "type": "boolean" },
+        "targetPackage": { "type": "string" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "published", "versionName", "versionCode", "apkUrl",
+        "updateMessage", "forceUpdate", "targetPackage", "publishedAt", "updatedAt"
       ]
     },
     "AdminMember": {
@@ -237,6 +261,53 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Sanitized public-to-signed-in leaderboard entry with zero PII (no email, bank, or deviceId).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "totalCoinsEarned": { "type": "integer" },
+        "coinBalance": { "type": "integer" },
+        "bestLevel": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "displayName", "photoUrl",
+        "totalCoinsEarned", "coinBalance", "bestLevel", "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin-published news and announcements shown on the User App Home Screen and News Screen.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "body": { "type": "string" },
+        "published": { "type": "boolean" },
+        "authorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "summary", "body", "published", "authorName", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Per-user in-app notification for withdrawal status updates, admin balance credits, rewards, and alerts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "notificationType": { "type": "string", "enum": ["SYSTEM", "REWARD", "WITHDRAWAL", "REFERRAL", "NEWS"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "notificationType", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -283,6 +354,22 @@
     "/app_config/settings": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Live remote app name, logo preset/url, coin conversion rate, and withdrawal limits."
+    },
+    "/app_config/app_update": {
+      "schema": { "$ref": "#/entities/AppUpdateConfig" },
+      "description": "Authoritative live published APK update metadata checked by User App on start and resume."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Per-user in-app notifications with owner read/mark-read and admin write access."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Sanitized Top Players leaderboard collection with zero PII."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin-published news and announcements readable by signed-in users."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminMember" },

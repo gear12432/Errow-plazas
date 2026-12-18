@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import android.content.Intent
@@ -839,10 +840,12 @@ fun SettingsThemeDialog(
     selectedTheme: PlazaThemeOption,
     soundEnabled: Boolean,
     supportEmail: String,
+    updateCheckStatus: String = "",
     onOpenSupportChat: () -> Unit,
     onToggleSound: () -> Unit,
     onSelectTheme: (PlazaThemeOption) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSignOut: (() -> Unit)? = null
 ) {
     val palette = LocalPlazaPalette.current
     val context = LocalContext.current
@@ -884,8 +887,7 @@ fun SettingsThemeDialog(
                     }
                 }
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(44.dp)
+                    onClick = onDismiss
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1050,6 +1052,47 @@ fun SettingsThemeDialog(
                         }
                     }
                 }
+            }
+
+            if (onSignOut != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFFFEF2F2))
+                        .border(1.dp, Color(0xFFFECACA), RoundedCornerShape(16.dp))
+                        .clickable { onSignOut() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("settings_sign_out_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = "Sign out",
+                        tint = Color(0xFFDC2626),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sign Out",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFDC2626),
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            if (updateCheckStatus.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = updateCheckStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.onSurfaceMuted,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("settings_update_check_status")
+                )
             }
         }
     }

@@ -1,24 +1,26 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import android.graphics.BitmapFactory
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,27 +31,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CardGiftcard
-import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.MonetizationOn
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Redeem
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,9 +55,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -75,17 +67,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.graphics.BitmapFactory
-import com.example.ads.NativeAdBannerCard
-import com.google.android.gms.ads.nativead.NativeAd
 import com.example.R
+import com.example.ads.NativeAdBannerCard
 import com.example.data.GamePreferencesRepository
+import com.example.firebase.AnnouncementDoc
 import com.example.firebase.AppSettingsDoc
+import com.example.firebase.FirestoreGameRepository
 import com.example.game.ErrowGameUiState
-import com.example.ui.components.CoinWalletHeaderPill
+import com.example.ui.components.DailyLoginBonusCard
+import com.example.ui.components.GlossyCrownIcon
+import com.example.ui.components.GlossyFireIcon
+import com.example.ui.components.GlossyFriendsIcon
+import com.example.ui.components.GlossyGiftBoxIcon
+import com.example.ui.components.GlossyGoldCoinIcon
+import com.example.ui.components.GlossyLightbulbIcon
+import com.example.ui.components.GlossyScratchTicketIcon
+import com.example.ui.components.GlossySpinWheelIcon
+import com.example.ui.components.GlossyTrophyIcon
+import com.example.ui.components.HomeDesignTokens
+import com.example.ui.components.HomeNavTab
+import com.example.ui.components.LatestNewsCompactCard
 import com.example.ui.components.PendingRewardChip
-import com.example.ui.theme.LocalPlazaPalette
-import com.example.ui.theme.PlazaColorPalette
+import com.example.ui.components.PlazaBottomNavBar
+import com.example.ui.components.ReferPromoBannerCard
+import com.example.ui.components.RemoteAvatarImage
+import com.example.ui.components.TopPlayersLeaderboardCompactCard
+import com.google.android.gms.ads.nativead.NativeAd
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -96,607 +103,754 @@ fun StartScreen(
     uiState: ErrowGameUiState,
     nativeAd: NativeAd?,
     onStartGame: () -> Unit,
-    onRetryFresh: () -> Unit,
+    onOpenLevels: () -> Unit,
     onOpenTheme: () -> Unit,
     onOpenWallet: () -> Unit,
+    onOpenEarnCoins: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenLeaderboard: () -> Unit,
+    onOpenNewsList: (AnnouncementDoc?) -> Unit,
     onOpenReferral: () -> Unit,
     onOpenSupportChat: () -> Unit,
     onOpenSpinWheel: () -> Unit,
     onOpenScratchCard: () -> Unit,
     onOpenDailyReward: () -> Unit,
+    onClaimDailyQuick: () -> Unit,
     onReopenPendingReward: () -> Unit,
-    onToggleSound: () -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalPlazaPalette.current
-    val infinite = rememberInfiniteTransition(label = "startPulse")
-    val ctaScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.028f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ctaScale"
-    )
+    val appSettings = uiState.appSettings
+    val liveAppName = appSettings.appName.trim().ifBlank { stringResource(R.string.app_name) }
+    val displayTitle = if (liveAppName.equals("GK Errow plaza", ignoreCase = true)) {
+        "Errow Plaza"
+    } else liveAppName
+    val nextDailyStreakDay = (uiState.dailyStreakCount.coerceAtLeast(0) % FirestoreGameRepository.DAILY_STREAK_REWARDS.size) + 1
+    val nextDailyRewardCoins = FirestoreGameRepository.DAILY_STREAK_REWARDS[nextDailyStreakDay - 1]
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.bgColor)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFFE7F2FF), Color(0xFFF3F8FF), Color(0xFFECF4FF))
+                )
+            )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .widthIn(max = 540.dp)
-                .align(Alignment.TopCenter)
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Scrollable Content
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-            // Top bar: Interactive Coin Wallet pill & Sound toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CoinWalletHeaderPill(
-                    balance = uiState.coins,
-                    onOpenWallet = onOpenWallet,
-                    testTag = "start_coin_wallet_header"
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val unreadCount = uiState.supportChat?.unreadByUser ?: 0L
-                    Box {
-                        IconButton(
-                            onClick = onOpenSupportChat,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(palette.pillSurface)
-                                .border(1.2.dp, palette.pillBorder, CircleShape)
-                                .testTag("start_support_chat_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SupportAgent,
-                                contentDescription = "Contact Us Chat",
-                                tint = palette.primaryBlue
-                            )
+                // 1. CURVED BLUE GRADIENT HEADER
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Curved wave backdrop
+                    Canvas(
+                        modifier = Modifier
+                            .matchParentSize()
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val wavePath = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(w, 0f)
+                            lineTo(w, h * 0.84f)
+                            quadraticTo(w * 0.5f, h * 1.05f, 0f, h * 0.88f)
+                            close()
                         }
-                        if (unreadCount > 0L) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFDC2626)),
-                                contentAlignment = Alignment.Center
-                            ) {
+                        drawPath(
+                            path = wavePath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color(0xFF0052E0), Color(0xFF087BFF), Color(0xFF00A8FF))
+                            )
+                        )
+                        // Subtle light wave accent along right side
+                        val highlightWave = Path().apply {
+                            moveTo(w * 0.42f, h * 0.96f)
+                            quadraticTo(w * 0.72f, h * 0.72f, w, h * 0.62f)
+                            lineTo(w, h * 0.84f)
+                            quadraticTo(w * 0.68f, h * 1.02f, w * 0.42f, h * 0.96f)
+                            close()
+                        }
+                        drawPath(path = highlightWave, color = Color.White.copy(alpha = 0.08f))
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 580.dp)
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 24.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left: Glossy circular logo + Title + Yellow Subtitle
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            CircularAppLogoEmblem(
+                                logoPreset = appSettings.appLogoPreset,
+                                logoUrl = appSettings.appLogoUrl,
+                                appName = displayTitle
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (unreadCount > 9L) "9+" else unreadCount.toString(),
+                                    text = displayTitle,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Play • Earn • Win",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFFFD83B),
+                                    maxLines = 1
                                 )
                             }
                         }
-                    }
-                    IconButton(
-                        onClick = onToggleSound,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(palette.pillSurface)
-                            .border(1.2.dp, palette.pillBorder, CircleShape)
-                            .testTag("start_sound_button")
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.soundEnabled) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            },
-                            contentDescription = stringResource(R.string.cd_sound_toggle),
-                            tint = if (uiState.soundEnabled) palette.primaryBlue else palette.onSurfaceMuted
-                        )
-                    }
-                    IconButton(
-                        onClick = onSignOut,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(palette.pillSurface)
-                            .border(1.2.dp, palette.pillBorder, CircleShape)
-                            .testTag("start_sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Logout,
-                            contentDescription = "Sign out",
-                            tint = palette.onSurfaceMuted
-                        )
-                    }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(22.dp))
+                        // Right: Dark-blue coin wallet pill + Yellow (+) + White Bell with red badge
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                // Visual pill
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .padding(start = 12.dp, end = 8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF0A398D).copy(alpha = 0.72f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                                        .padding(start = 24.dp, end = 34.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .clickable(onClick = onOpenWallet)
+                                            .testTag("start_coin_wallet_header"),
+                                        horizontalAlignment = Alignment.Start
+                                    ) {
+                                        Text(
+                                            text = uiState.coins.toString(),
+                                            fontSize = 13.sp,
+                                            lineHeight = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "Coins",
+                                            fontSize = 10.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFFD83B),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                // Overlapping gold coin icon
+                                GlossyGoldCoinIcon(
+                                    size = 33.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .clickable(onClick = onOpenWallet)
+                                )
+                                // Yellow (+) button with full 48.dp touch target without inflating pill height
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .minimumInteractiveComponentSize()
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFFFFEB3B), Color(0xFFFFB300))
+                                            )
+                                        )
+                                        .clickable(onClick = onOpenEarnCoins)
+                                        .testTag("home_add_money_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add Coins",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
 
-            // Iconic App Emblem Card (synced with Admin App Settings Logo Preset or HTTPS URL)
-            val appSettings = uiState.appSettings
-            val liveAppName = appSettings.appName.trim().ifBlank { stringResource(R.string.app_name) }
-            DynamicAppLogoCard(
-                logoPreset = appSettings.appLogoPreset,
-                logoUrl = appSettings.appLogoUrl,
-                appName = liveAppName,
-                palette = palette
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = liveAppName,
-                style = MaterialTheme.typography.displayLarge,
-                color = palette.onBackground,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Tap Away Arrows • Clear Every Layer",
-                style = MaterialTheme.typography.bodyLarge,
-                color = palette.onSurfaceMuted,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // Clean Stats Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                StatTile(
-                    icon = Icons.Rounded.EmojiEvents,
-                    tint = palette.primaryBlue,
-                    value = "LVL ${uiState.bestLevel}",
-                    label = stringResource(R.string.label_best_level),
-                    palette = palette,
-                    modifier = Modifier.weight(1f)
-                )
-                StatTile(
-                    icon = Icons.Rounded.LocalFireDepartment,
-                    tint = palette.heartRed,
-                    value = "x${uiState.bestCombo}",
-                    label = stringResource(R.string.label_streak),
-                    palette = palette,
-                    modifier = Modifier.weight(1f)
-                )
-                StatTile(
-                    icon = Icons.Outlined.Lightbulb,
-                    tint = palette.coinGold,
-                    value = "${uiState.freeHints}",
-                    label = stringResource(R.string.btn_hint),
-                    palette = palette,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            uiState.pendingRewardLevel?.let { pendingLevel ->
-                Spacer(modifier = Modifier.height(16.dp))
-                PendingRewardChip(
-                    levelNumber = pendingLevel,
-                    rewardCoins = GamePreferencesRepository.rewardAmountForLevel(pendingLevel),
-                    onClick = onReopenPendingReward
-                )
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // Primary Electric Blue Start / Play Level Button
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp)
-                    .graphicsLayer {
-                        scaleX = ctaScale
-                        scaleY = ctaScale
-                    }
-                    .shadow(
-                        elevation = 12.dp,
-                        shape = RoundedCornerShape(31.dp),
-                        ambientColor = palette.primaryBlue.copy(alpha = 0.45f)
-                    )
-                    .clip(RoundedCornerShape(31.dp))
-                    .background(palette.primaryBlue)
-                    .testTag("start_game_button")
-                    .clickable(onClick = onStartGame),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = palette.onPrimary,
-                        modifier = Modifier.size(30.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (uiState.level > 1) {
-                            stringResource(R.string.btn_continue_level, uiState.level)
-                        } else {
-                            stringResource(R.string.btn_start_game)
-                        },
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = palette.onPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Prominent First-Start Retry & Theme Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SecondaryPillButton(
-                    icon = Icons.Rounded.Refresh,
-                    label = stringResource(R.string.btn_retry),
-                    palette = palette,
-                    testTag = "start_retry_button",
-                    onClick = onRetryFresh,
-                    modifier = Modifier.weight(1f)
-                )
-                SecondaryPillButton(
-                    icon = Icons.Rounded.Palette,
-                    label = stringResource(R.string.btn_theme),
-                    palette = palette,
-                    testTag = "start_theme_button",
-                    onClick = onOpenTheme,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Refer & Earn +200 Coins Banner Button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(6.dp, RoundedCornerShape(20.dp), spotColor = Color(0xFFF59E0B).copy(alpha = 0.25f))
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(Color(0xFFFFF8E1), Color(0xFFFFE082))
-                        )
-                    )
-                    .border(1.5.dp, Color(0xFFF59E0B), RoundedCornerShape(20.dp))
-                    .testTag("start_refer_earn_button")
-                    .clickable(onClick = onOpenReferral)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFF59E0B)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CardGiftcard,
-                            contentDescription = "Refer and Earn",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Refer & Earn",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF1E293B)
-                        )
-                        Text(
-                            text = "Invite friends & get +${uiState.appSettings.safeReferralBonusCoins} Bonus Coins",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFB45309)
-                        )
+                            // Crisp floating white Notification Bell
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(38.dp)
+                                    .clickable(onClick = onOpenNotifications)
+                                    .testTag("home_notifications_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(27.dp)
+                                )
+                                if (uiState.unreadNotificationsCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = (-1).dp, y = 2.dp)
+                                            .size(17.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFFF2442)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (uiState.unreadNotificationsCount > 9) "9+" else uiState.unreadNotificationsCount.toString(),
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                Text(
-                    text = "+${uiState.appSettings.safeReferralBonusCoins}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
+
+                // MAIN BODY (pulled up slightly to sit flush beneath the curved header wave)
+                Column(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xFF16A34A))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Active Theme Preview Pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.pillSurface)
-                    .border(1.2.dp, palette.pillBorder, RoundedCornerShape(18.dp))
-                    .clickable(onClick = onOpenTheme)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = palette.option.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = palette.onBackground,
-                        fontWeight = FontWeight.Bold
+                        .fillMaxWidth()
+                        .widthIn(max = 580.dp)
+                        .offset(y = (-8).dp)
+                        .padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // 2. PLAYER PROFILE CARD
+                    ReferenceProfileCard(
+                        photoUrl = uiState.userPhotoUrl,
+                        displayName = uiState.userDisplayName,
+                        badgeTitle = uiState.playerBadgeTitle,
+                        playerLevel = uiState.bestLevel,
+                        currentXp = uiState.currentXp,
+                        requiredXp = uiState.requiredXpPerLevel,
+                        progressFraction = uiState.xpProgressFraction,
+                        onBadgeClick = onOpenSupportChat
                     )
-                    Text(
-                        text = palette.option.subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.onSurfaceMuted
+
+                    // 3. UNIFIED 3-COLUMN PLAYER STATISTICS CARD
+                    UnifiedStatsStripCard(
+                        bestLevel = uiState.bestLevel,
+                        bestCombo = uiState.bestCombo,
+                        freeHints = uiState.freeHints
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(palette.bgColor, palette.arrowStroke, palette.primaryBlue, palette.heartRed).forEach { c ->
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(c)
-                                .border(1.2.dp, palette.pillBorder, CircleShape)
+
+                    // Pending level reward chip (preserved functionality)
+                    uiState.pendingRewardLevel?.let { pendingLevel ->
+                        PendingRewardChip(
+                            levelNumber = pendingLevel,
+                            rewardCoins = GamePreferencesRepository.rewardAmountForLevel(pendingLevel),
+                            onClick = onReopenPendingReward
                         )
                     }
+
+                    // 4. MAIN GLOSSY PLAY GAME PILL BUTTON
+                    GlossyPlayLevelButton(
+                        level = uiState.level,
+                        onClick = onStartGame
+                    )
+
+                    // 5. FOUR PASTEL-TINTED REWARD FEATURE CARDS (Single Row)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PastelRewardCard(
+                            title = "Spin\nEarn",
+                            countBadge = if (uiState.remainingSpinsToday > 0) "${uiState.remainingSpinsToday}" else null,
+                            badgeColor = HomeDesignTokens.Green,
+                            bgColors = listOf(Color.White, Color(0xFFE7FAF0)),
+                            borderColor = Color(0xFFBEEFD5),
+                            testTag = "start_spin_button",
+                            onClick = onOpenSpinWheel,
+                            modifier = Modifier.weight(1f),
+                            iconContent = { GlossySpinWheelIcon(size = 34.dp) }
+                        )
+                        PastelRewardCard(
+                            title = "Scratch\nCard",
+                            countBadge = if (uiState.remainingScratchesToday > 0) "${uiState.remainingScratchesToday}" else null,
+                            badgeColor = HomeDesignTokens.Purple,
+                            bgColors = listOf(Color.White, Color(0xFFF3ECFF)),
+                            borderColor = Color(0xFFE1D0FF),
+                            testTag = "start_scratch_button",
+                            onClick = onOpenScratchCard,
+                            modifier = Modifier.weight(1f),
+                            iconContent = { GlossyScratchTicketIcon(size = 36.dp) }
+                        )
+                        PastelRewardCard(
+                            title = "Daily\nFree Coin",
+                            countBadge = if (!uiState.isDailyRewardClaimedToday) "!" else null,
+                            badgeColor = HomeDesignTokens.Orange,
+                            bgColors = listOf(Color.White, Color(0xFFFFF2E5)),
+                            borderColor = Color(0xFFFFD9B8),
+                            testTag = "start_daily_reward_button",
+                            onClick = onOpenDailyReward,
+                            modifier = Modifier.weight(1f),
+                            iconContent = { GlossyGiftBoxIcon(size = 34.dp) }
+                        )
+                        PastelRewardCard(
+                            title = "Refer\n& Earn",
+                            countBadge = null,
+                            badgeColor = HomeDesignTokens.Pink,
+                            bgColors = listOf(Color.White, Color(0xFFFFEDF4)),
+                            borderColor = Color(0xFFFFC7DD),
+                            testTag = "start_refer_earn_button",
+                            onClick = onOpenReferral,
+                            modifier = Modifier.weight(1f),
+                            iconContent = { GlossyFriendsIcon(size = 34.dp) }
+                        )
+                    }
+
+                    // 6. REFER & EARN PROMOTIONAL BANNER
+                    ReferPromoBannerCard(
+                        referralBonusCoins = appSettings.safeReferralBonusCoins,
+                        onInviteClick = onOpenReferral
+                    )
+
+                    // 7. DAILY LOGIN BONUS CARD
+                    DailyLoginBonusCard(
+                        nextRewardCoins = nextDailyRewardCoins,
+                        isClaimedToday = uiState.isDailyRewardClaimedToday,
+                        isClaiming = uiState.isClaimingBonus,
+                        dailyStreakCount = uiState.dailyStreakCount,
+                        onClaimNow = {
+                            if (uiState.isDailyRewardClaimedToday) onOpenDailyReward()
+                            else onClaimDailyQuick()
+                        }
+                    )
+
+                    // 8 & 9. SIDE-BY-SIDE TOP PLAYERS LEADERBOARD + LATEST NEWS
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TopPlayersLeaderboardCompactCard(
+                            entries = uiState.leaderboardEntries,
+                            currentUserId = uiState.userId,
+                            isLoading = uiState.isLoadingLeaderboard,
+                            onViewAll = onOpenLeaderboard,
+                            modifier = Modifier
+                                .weight(1.06f)
+                                .fillMaxHeight()
+                        )
+                        LatestNewsCompactCard(
+                            latestAnnouncement = uiState.announcements.firstOrNull(),
+                            isLoading = uiState.isLoadingAnnouncements,
+                            onReadNews = { doc -> onOpenNewsList(doc) },
+                            onViewAll = { onOpenNewsList(null) },
+                            modifier = Modifier
+                                .weight(0.94f)
+                                .fillMaxHeight()
+                        )
+                    }
+
+                    // Live AdMob Native Ad (only shown when Admin Ads switch is ON)
+                    NativeAdBannerCard(
+                        nativeAd = nativeAd,
+                        adsEnabled = uiState.adMobConfig.adsEnabled
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Live AdMob Native Ad (only shown when Admin Ads switch is ON)
-            NativeAdBannerCard(
-                nativeAd = nativeAd,
-                adsEnabled = uiState.adMobConfig.adsEnabled
+            // 10. FIXED 5-TAB BOTTOM NAVIGATION BAR
+            PlazaBottomNavBar(
+                selectedTab = HomeNavTab.HOME,
+                onSelectTab = { tab ->
+                    when (tab) {
+                        HomeNavTab.HOME -> Unit
+                        HomeNavTab.GAME -> onOpenLevels()
+                        HomeNavTab.WALLET -> onOpenWallet()
+                        HomeNavTab.REPORT -> onOpenHistory()
+                        HomeNavTab.SETTING -> onOpenTheme()
+                    }
+                }
             )
-
-            Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            // Bottom Single-Line 3-Button Bar: Spin, Scratch Card, Daily Reward
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.surfaceCard.copy(alpha = 0.96f))
-                    .border(1.dp, palette.pillBorder)
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-                    .testTag("start_bottom_reward_bar"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BottomRewardActionButton(
-                    icon = Icons.Rounded.Casino,
-                    label = "Spin",
-                    accentColor = Color(0xFF0E74E7),
-                    badgeDot = uiState.remainingSpinsToday > 0,
-                    testTag = "start_spin_button",
-                    onClick = onOpenSpinWheel,
-                    modifier = Modifier.weight(1f)
-                )
-                BottomRewardActionButton(
-                    icon = Icons.Rounded.AutoAwesome,
-                    label = "Scratch Card",
-                    accentColor = Color(0xFFD97706),
-                    badgeDot = uiState.remainingScratchesToday > 0,
-                    testTag = "start_scratch_button",
-                    onClick = onOpenScratchCard,
-                    modifier = Modifier.weight(1f)
-                )
-                BottomRewardActionButton(
-                    icon = Icons.Rounded.Redeem,
-                    label = "Daily Reward",
-                    accentColor = Color(0xFF16A34A),
-                    badgeDot = !uiState.isDailyRewardClaimedToday,
-                    testTag = "start_daily_reward_button",
-                    onClick = onOpenDailyReward,
-                    modifier = Modifier.weight(1f)
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun BottomRewardActionButton(
-    icon: ImageVector,
-    label: String,
-    accentColor: Color,
-    badgeDot: Boolean,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun ReferenceProfileCard(
+    photoUrl: String,
+    displayName: String,
+    badgeTitle: String,
+    playerLevel: Int,
+    currentXp: Int,
+    requiredXp: Int,
+    progressFraction: Float,
+    onBadgeClick: () -> Unit
 ) {
-    val palette = LocalPlazaPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = HomeDesignTokens.DarkNavy.copy(alpha = 0.12f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFE3ECF8), RoundedCornerShape(20.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Left side: avatar + name + blue pill badge with gold star
+        Row(
+            modifier = Modifier.weight(1.18f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RemoteAvatarImage(
+                photoUrl = photoUrl,
+                displayName = displayName,
+                size = 58.dp,
+                borderColor = Color(0xFFB3DCFF)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayName.ifBlank { "Player" },
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0E1B43),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF087BFF), Color(0xFF1CB5FF))
+                            )
+                        )
+                        .clickable(onClick = onBadgeClick)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFFFE033),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = badgeTitle.substringBefore(" ").ifBlank { "Player" },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Thin vertical divider
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 10.dp)
+                .width(1.dp)
+                .height(50.dp)
+                .background(Color(0xFFE2EBF6))
+        )
+
+        // Right side: Crown + Level + Progress bar + XP numbers
+        Column(
+            modifier = Modifier.weight(0.88f),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlossyCrownIcon(size = 20.dp)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Level $playerLevel",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0E1B43),
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFFE2EAF5))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progressFraction.coerceAtLeast(0.06f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF087BFF), Color(0xFF00C2FF))
+                            )
+                        )
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "$currentXp / $requiredXp",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1E293B),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnifiedStatsStripCard(
+    bestLevel: Int,
+    bestCombo: Int,
+    freeHints: Int
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(6.dp, RoundedCornerShape(18.dp), spotColor = HomeDesignTokens.DarkNavy.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFE3ECF8), RoundedCornerShape(18.dp))
+            .padding(vertical = 11.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StatColumn(
+            value = "Level $bestLevel",
+            label = "Best Level",
+            modifier = Modifier.weight(1f),
+            iconContent = { GlossyTrophyIcon(size = 34.dp) }
+        )
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(52.dp)
+                .background(Color(0xFFE4ECF7))
+        )
+        StatColumn(
+            value = "x$bestCombo",
+            label = "Best Combo",
+            modifier = Modifier.weight(1f),
+            iconContent = { GlossyFireIcon(size = 34.dp) }
+        )
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(52.dp)
+                .background(Color(0xFFE4ECF7))
+        )
+        StatColumn(
+            value = freeHints.toString(),
+            label = "Hint",
+            modifier = Modifier.weight(1f),
+            iconContent = { GlossyLightbulbIcon(size = 34.dp) }
+        )
+    }
+}
+
+@Composable
+private fun StatColumn(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        iconContent()
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = value,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color(0xFF0E1B43),
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = HomeDesignTokens.TextMuted,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun GlossyPlayLevelButton(
+    level: Int,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        label = "playBtnScale"
+    )
+
     Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(accentColor.copy(alpha = 0.12f))
-            .border(1.2.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .testTag(testTag)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(12.dp, RoundedCornerShape(29.dp), spotColor = Color(0xFF087BFF).copy(alpha = 0.45f))
+            .clip(RoundedCornerShape(29.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF00B7F5), Color(0xFF087BFF), Color(0xFF0061F2))
+                )
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag("start_game_button"),
         contentAlignment = Alignment.Center
     ) {
+        // Glossy top sheen highlight
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .height(22.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 3.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)
+                    )
+                )
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = accentColor,
-                modifier = Modifier.size(16.dp)
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(34.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
-                text = label,
-                fontSize = 11.sp,
+                text = "Play Level $level",
+                fontSize = 21.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = palette.onBackground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                color = Color.White
             )
         }
-        if (badgeDot) {
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 18.dp)
+                .size(28.dp)
+        )
+    }
+}
+
+@Composable
+private fun PastelRewardCard(
+    title: String,
+    countBadge: String?,
+    badgeColor: Color,
+    bgColors: List<Color>,
+    borderColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(92.dp)
+            .shadow(4.dp, RoundedCornerShape(16.dp), spotColor = borderColor.copy(alpha = 0.45f))
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(bgColors))
+            .border(1.2.dp, borderColor, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+    ) {
+        if (countBadge != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(7.dp)
+                    .size(16.dp)
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = countBadge,
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            iconContent()
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = title,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF0E1B43),
+                textAlign = TextAlign.Center,
+                maxLines = 2
             )
         }
     }
 }
 
 @Composable
-fun CoinPill(
-    coins: Int,
-    palette: PlazaColorPalette,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(palette.pillSurface)
-            .border(1.4.dp, palette.coinGold.copy(alpha = 0.6f), CircleShape)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.MonetizationOn,
-            contentDescription = stringResource(R.string.label_coins),
-            tint = palette.coinGold,
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = coins.toString(),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = palette.onBackground
-        )
-    }
-}
-
-@Composable
-private fun StatTile(
-    icon: ImageVector,
-    tint: Color,
-    value: String,
-    label: String,
-    palette: PlazaColorPalette,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.pillSurface)
-            .border(1.2.dp, palette.pillBorder, RoundedCornerShape(18.dp))
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = palette.onBackground,
-            maxLines = 1
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.onSurfaceMuted,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun SecondaryPillButton(
-    icon: ImageVector,
-    label: String,
-    palette: PlazaColorPalette,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .height(54.dp)
-            .shadow(4.dp, RoundedCornerShape(27.dp), spotColor = Color.Black.copy(alpha = 0.08f))
-            .clip(RoundedCornerShape(27.dp))
-            .background(palette.surfaceCard)
-            .border(1.5.dp, palette.primaryBlue.copy(alpha = 0.45f), RoundedCornerShape(27.dp))
-            .testTag(testTag)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = palette.primaryBlue,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = palette.onBackground
-        )
-    }
-}
-
-@Composable
-private fun DynamicAppLogoCard(
+private fun CircularAppLogoEmblem(
     logoPreset: String,
     logoUrl: String,
-    appName: String,
-    palette: PlazaColorPalette
+    appName: String
 ) {
     var remoteBitmap by remember(logoUrl) { mutableStateOf<ImageBitmap?>(null) }
 
@@ -728,16 +882,13 @@ private fun DynamicAppLogoCard(
 
     Box(
         modifier = Modifier
-            .size(184.dp)
-            .shadow(
-                elevation = 18.dp,
-                shape = RoundedCornerShape(40.dp),
-                ambientColor = palette.primaryBlue.copy(alpha = 0.22f),
-                spotColor = Color.Black.copy(alpha = 0.14f)
-            )
-            .clip(RoundedCornerShape(40.dp))
+            .size(54.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.25f))
+            .padding(3.dp)
+            .clip(CircleShape)
             .background(Color.White)
-            .border(2.dp, palette.pillBorder, RoundedCornerShape(40.dp)),
+            .border(1.5.dp, Color.White, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         val loaded = remoteBitmap
@@ -750,76 +901,31 @@ private fun DynamicAppLogoCard(
             )
         } else {
             when (logoPreset.uppercase()) {
-                AppSettingsDoc.LOGO_PRESET_GOLD_TROPHY -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFFFF3C4), Color(0xFFF59E0B), Color(0xFFB45309))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EmojiEvents,
-                            contentDescription = appName,
-                            tint = Color.White,
-                            modifier = Modifier.size(92.dp)
-                        )
-                    }
-                }
-
-                AppSettingsDoc.LOGO_PRESET_ROYAL_BLUE -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF38BDF8), Color(0xFF0E74E7), Color(0xFF1E3A8A))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Diamond,
-                            contentDescription = appName,
-                            tint = Color.White,
-                            modifier = Modifier.size(92.dp)
-                        )
-                    }
-                }
-
-                AppSettingsDoc.LOGO_PRESET_EMERALD_CROWN -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF34D399), Color(0xFF059669), Color(0xFF064E3B))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WorkspacePremium,
-                            contentDescription = appName,
-                            tint = Color.White,
-                            modifier = Modifier.size(92.dp)
-                        )
-                    }
-                }
-
-                else -> {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_real_arrow_icon_1797229762208),
-                        contentDescription = stringResource(R.string.cd_hero_banner),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                AppSettingsDoc.LOGO_PRESET_GOLD_TROPHY -> Icon(
+                    imageVector = Icons.Rounded.EmojiEvents,
+                    contentDescription = appName,
+                    tint = HomeDesignTokens.Gold,
+                    modifier = Modifier.size(30.dp)
+                )
+                AppSettingsDoc.LOGO_PRESET_ROYAL_BLUE -> Icon(
+                    imageVector = Icons.Rounded.Diamond,
+                    contentDescription = appName,
+                    tint = HomeDesignTokens.PrimaryBlue,
+                    modifier = Modifier.size(30.dp)
+                )
+                AppSettingsDoc.LOGO_PRESET_EMERALD_CROWN -> Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = appName,
+                    tint = HomeDesignTokens.Green,
+                    modifier = Modifier.size(30.dp)
+                )
+                else -> Image(
+                    painter = painterResource(id = R.drawable.img_real_arrow_icon_1797229762208),
+                    contentDescription = appName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
 }
-

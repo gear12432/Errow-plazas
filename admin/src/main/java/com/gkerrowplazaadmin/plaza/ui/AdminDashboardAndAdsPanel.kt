@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -120,6 +121,36 @@ fun AdminDashboardPanel(
             onClick = { onNavigate(AdminSection.ADMOB) }
         )
 
+        // Live App Update Status Card
+        val updatePublished = uiState.updateDiagnostics.publishedStatus || uiState.appSettings.isUpdatePublished
+        val liveCode = if (uiState.updateDiagnostics.lastPublishedVersionCode > 0L) {
+            uiState.updateDiagnostics.lastPublishedVersionCode
+        } else {
+            uiState.appSettings.latestVersionCode
+        }
+        val liveName = uiState.updateDiagnostics.lastPublishedVersionName.ifBlank {
+            uiState.appSettings.latestVersionName.ifBlank { "$liveCode.0" }
+        }
+        val liveForce = uiState.updateDiagnostics.forceUpdate || uiState.appSettings.forceUpdate
+        DashboardMetricCard(
+            title = "App Update Release",
+            value = if (updatePublished) {
+                "Published v$liveName (Code $liveCode)"
+            } else {
+                "No Published Update"
+            },
+            subtitle = if (updatePublished) {
+                "Force Update: ${if (liveForce) "ON" else "OFF"} • Tap to manage"
+            } else {
+                "Tap to publish a new APK version & download link"
+            },
+            icon = Icons.Rounded.SystemUpdate,
+            accent = if (updatePublished) Color(0xFF0E74E7) else Color(0xFF64748B),
+            accentBg = if (updatePublished) Color(0xFFDBEAFE) else Color(0xFFE2E8F0),
+            testTag = "dashboard_app_update_card",
+            onClick = { onNavigate(AdminSection.APP_UPDATE) }
+        )
+
         // Quick Shortcut Row
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -138,9 +169,9 @@ fun AdminDashboardPanel(
                 modifier = Modifier.weight(1f)
             )
             QuickShortcutButton(
-                label = "AdMob",
-                icon = Icons.Rounded.AccountBalanceWallet,
-                onClick = { onNavigate(AdminSection.ADMOB) },
+                label = "Update",
+                icon = Icons.Rounded.SystemUpdate,
+                onClick = { onNavigate(AdminSection.APP_UPDATE) },
                 modifier = Modifier.weight(1f)
             )
         }

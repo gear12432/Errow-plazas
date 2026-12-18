@@ -57,6 +57,7 @@ import com.gkerrowplazaadmin.plaza.data.AdminAppSettings
 fun AdminSettingsPanel(
     settings: AdminAppSettings,
     isBusy: Boolean,
+    onOpenAppUpdate: () -> Unit,
     onSave: (AdminAppSettings) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,8 +69,6 @@ fun AdminSettingsPanel(
     var maxWithdrawalText by remember { mutableStateOf(settings.maxWithdrawalRupees.toString()) }
     var referralBonusText by remember { mutableStateOf(settings.referralBonusCoins.toString()) }
     var referralShareUrl by remember { mutableStateOf(settings.referralShareUrl) }
-    var latestVersionText by remember { mutableStateOf(settings.latestVersionCode.toString()) }
-    var apkDownloadUrl by remember { mutableStateOf(settings.apkDownloadUrl) }
 
     LaunchedEffect(settings) {
         appName = settings.appName
@@ -80,17 +79,14 @@ fun AdminSettingsPanel(
         maxWithdrawalText = settings.maxWithdrawalRupees.toString()
         referralBonusText = settings.referralBonusCoins.toString()
         referralShareUrl = settings.referralShareUrl
-        latestVersionText = settings.latestVersionCode.toString()
-        apkDownloadUrl = settings.apkDownloadUrl
     }
 
     val coinsPerRs = coinsPerRupeeText.toLongOrNull()?.coerceIn(1L, 100000L) ?: 1000L
     val minRs = minWithdrawalText.toLongOrNull()?.coerceIn(1L, 100000L) ?: 10L
     val maxRs = maxWithdrawalText.toLongOrNull()?.coerceIn(minRs, 1000000L) ?: maxOf(minRs, 100L)
     val refBonusCoins = referralBonusText.toLongOrNull()?.coerceIn(1L, 100000L) ?: AdminAppSettings.DEFAULT_REFERRAL_BONUS_COINS
-    val latestVerCode = latestVersionText.toLongOrNull()?.coerceIn(1L, 100000L) ?: AdminAppSettings.DEFAULT_VERSION_CODE
 
-    fun buildCurrentSettings(): AdminAppSettings = AdminAppSettings(
+    fun buildCurrentSettings(): AdminAppSettings = settings.copy(
         appName = appName.trim().ifBlank { AdminAppSettings.DEFAULT_APP_NAME },
         appLogoPreset = selectedLogoPreset,
         appLogoUrl = appLogoUrl.trim(),
@@ -98,9 +94,7 @@ fun AdminSettingsPanel(
         minWithdrawalRupees = minRs,
         maxWithdrawalRupees = maxRs,
         referralBonusCoins = refBonusCoins,
-        referralShareUrl = referralShareUrl.trim(),
-        latestVersionCode = latestVerCode,
-        apkDownloadUrl = apkDownloadUrl.trim()
+        referralShareUrl = referralShareUrl.trim()
     )
 
     Column(
@@ -110,7 +104,7 @@ fun AdminSettingsPanel(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // App Version & APK Update Section
+        // App Update Management Shortcut Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -118,7 +112,7 @@ fun AdminSettingsPanel(
                 .background(Color.White)
                 .border(1.2.dp, Color(0xFFE2E8F0), RoundedCornerShape(22.dp))
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -142,7 +136,7 @@ fun AdminSettingsPanel(
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "App Version & APK Update",
+                        text = "App Update Management",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF0F172A)
@@ -151,62 +145,38 @@ fun AdminSettingsPanel(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xFFE0F2FE))
+                        .background(if (settings.isUpdatePublished) Color(0xFFDCFCE7) else Color(0xFFFEF3C7))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Live v${settings.latestVersionCode}",
+                        text = if (settings.isUpdatePublished) {
+                            "Live v${settings.latestVersionCode}"
+                        } else {
+                            "Draft"
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0369A1)
+                        color = if (settings.isUpdatePublished) Color(0xFF15803D) else Color(0xFFB45309)
                     )
                 }
             }
             Text(
-                text = "Raise the App Version (e.g. 1 → 2) and add your new APK download URL. Old APK users immediately receive the Update dialog to download the new APK.",
+                text = "Configure Version Name, Android Version Code, APK Download URL, Update Message, Force Update ON/OFF, and Publish Update.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF64748B)
             )
-
-            OutlinedTextField(
-                value = latestVersionText,
-                onValueChange = { latestVersionText = it.filter(Char::isDigit).take(6) },
-                label = { Text("App Version (e.g. 1, 2, 3...)") },
-                leadingIcon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = Color(0xFF0E74E7)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_settings_version_input")
-            )
-
-            OutlinedTextField(
-                value = apkDownloadUrl,
-                onValueChange = { apkDownloadUrl = it.take(500) },
-                label = { Text("Update APK Download URL") },
-                placeholder = { Text("https://.../gkerrow-v2.apk") },
-                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = Color(0xFF16A34A)) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_settings_apk_url_input")
-            )
-
             Button(
-                onClick = { onSave(buildCurrentSettings()) },
-                enabled = !isBusy,
+                onClick = onOpenAppUpdate,
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("admin_settings_update_version_button")
+                    .testTag("admin_settings_open_app_update_button")
             ) {
                 Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Update Version & APK URL", fontWeight = FontWeight.ExtraBold)
+                Text("Manage & Publish App Update", fontWeight = FontWeight.ExtraBold)
             }
         }
 

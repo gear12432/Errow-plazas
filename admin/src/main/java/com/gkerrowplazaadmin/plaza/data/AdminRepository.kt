@@ -1,8 +1,10 @@
 package com.gkerrowplazaadmin.plaza.data
 
 import android.content.Context
+import android.util.Log
 import com.gkerrowplazaadmin.plaza.R
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -11,6 +13,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -27,13 +30,22 @@ import java.util.UUID
  */
 class AdminRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val configuredDatabaseId: String = ""
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        auth = Firebase.auth,
+        configuredDatabaseId = context.applicationContext.getString(R.string.firestore_database_id)
     )
+
+    fun getFirebaseTargetInfo(): Pair<String, String> {
+        val projectId = runCatching { FirebaseApp.getInstance().options.projectId.orEmpty() }
+            .getOrDefault("")
+        return projectId to configuredDatabaseId
+    }
 
     suspend fun verifyAdminAccess(user: FirebaseUser): Boolean {
         val email = user.email?.lowercase()?.trim().orEmpty()
@@ -226,6 +238,24 @@ class AdminRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
+
+                val notifRef = userRef.collection("notifications")
+                    .document("notif_bal_${UUID.randomUUID().toString().replace("-", "").take(12)}")
+                tx.set(
+                    notifRef,
+                    mapOf(
+                        "userId" to userId,
+                        "title" to if (isCredit) "Coins Credited!" else "Wallet Updated",
+                        "message" to if (isCredit) {
+                            "+$deltaCoins coins added to your wallet. $cleanTitle".take(500)
+                        } else {
+                            "${-deltaCoins} coins deducted from your wallet. $cleanTitle".take(500)
+                        },
+                        "notificationType" to "REWARD",
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
             }.await()
 
             Result.success(Unit)
@@ -306,6 +336,30 @@ class AdminRepository(
                             )
                         )
                     }
+
+                    val notifRef = userRef.collection("notifications")
+                        .document("notif_wd_${currentWd.id.take(24)}_${newStatus.lowercase()}")
+                    val notifTitle = when (newStatus) {
+                        "SUCCESS" -> "Withdrawal Paid! ₹${currentWd.amountRupees}"
+                        "REJECTED" -> "Withdrawal Rejected & Refunded"
+                        else -> "Withdrawal Status Updated"
+                    }
+                    val notifBody = when (newStatus) {
+                        "SUCCESS" -> "Your withdrawal of ₹${currentWd.amountRupees} has been paid.${if (cleanNote.isNotBlank()) " Note: $cleanNote" else ""}"
+                        "REJECTED" -> "Your ₹${currentWd.amountRupees} request was rejected and ${currentWd.coinsDeducted} coins were refunded.${if (cleanNote.isNotBlank()) " Note: $cleanNote" else ""}"
+                        else -> "Your ₹${currentWd.amountRupees} withdrawal is now $newStatus."
+                    }
+                    tx.set(
+                        notifRef,
+                        mapOf(
+                            "userId" to currentWd.userId,
+                            "title" to notifTitle.take(120),
+                            "message" to notifBody.take(500),
+                            "notificationType" to "WITHDRAWAL",
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
                 }
             }.await()
 
@@ -351,8 +405,7 @@ class AdminRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(AdminAppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?: AdminAppSettings()
+                        snap.toAdminAppSettingsSafe()
                     } else {
                         AdminAppSettings()
                     }
@@ -371,6 +424,82 @@ class AdminRepository(
         )
     }
 
+    fun observeAppUpdateRecord(adminUid: String): Flow<AdminAppUpdateRecord> = flow {
+        val path = "app_config/app_update"
+        emitAll(
+            db.collection("app_config").document("app_update")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toAdminAppUpdateRecordSafe()
+                    } else {
+                        AdminAppUpdateRecord(existsOnServer = false)
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == adminUid) {
+                        handleAdminFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    emit(AdminAppUpdateRecord(existsOnServer = false))
+                }
+        )
+    }
+
+    suspend fun verifyAppUpdateOnServer(): Result<AdminAppUpdateRecord> {
+        val updatePath = "app_config/app_update"
+        return try {
+            val uid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Admin is not signed in."))
+            val updateSnap = db.collection("app_config").document("app_update")
+                .get(Source.SERVER)
+                .await()
+            if (updateSnap.exists()) {
+                val rec = updateSnap.toAdminAppUpdateRecordSafe()
+                Log.i(
+                    TAG_APP_UPDATE,
+                    "Verified server $updatePath (uid=$uid): published=${rec.published}, v=${rec.versionName} (${rec.versionCode}), force=${rec.forceUpdate}"
+                )
+                return Result.success(rec)
+            }
+            // Fallback: check legacy app_config/settings on server in case update was saved there earlier
+            val settingsSnap = db.collection("app_config").document("settings")
+                .get(Source.SERVER)
+                .await()
+            if (settingsSnap.exists()) {
+                val settings = settingsSnap.toAdminAppSettingsSafe()
+                val legacyRec = AdminAppUpdateRecord(
+                    published = settings.isUpdatePublished,
+                    versionName = settings.latestVersionName,
+                    versionCode = settings.latestVersionCode,
+                    apkUrl = settings.apkDownloadUrl,
+                    updateMessage = settings.updateMessage,
+                    forceUpdate = settings.forceUpdate,
+                    targetPackage = AdminAppSettings.USER_APP_PACKAGE,
+                    publishedAt = settings.updatedAt,
+                    updatedAt = settings.updatedAt,
+                    existsOnServer = false
+                )
+                Log.i(
+                    TAG_APP_UPDATE,
+                    "Server app_update absent; read legacy settings (uid=$uid): published=${legacyRec.published}, v=${legacyRec.versionName} (${legacyRec.versionCode})"
+                )
+                return Result.success(legacyRec)
+            }
+            Result.success(AdminAppUpdateRecord(existsOnServer = false))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG_APP_UPDATE, "verifyAppUpdateOnServer failed: ${e.message}", e)
+            handleAdminFirestoreError(e, OperationType.GET, updatePath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveAppSettings(settings: AdminAppSettings): Result<Unit> {
         val path = "app_config/settings"
         return try {
@@ -383,7 +512,9 @@ class AdminRepository(
             val refBonusCoins = settings.referralBonusCoins.coerceIn(1L, 100000L)
             val cleanShareUrl = settings.referralShareUrl.trim().take(400)
             val latestVerCode = settings.latestVersionCode.coerceIn(1L, 100000L)
+            val cleanVerName = settings.latestVersionName.trim().ifBlank { "$latestVerCode.0" }.take(40)
             val cleanApkUrl = settings.apkDownloadUrl.trim().take(500)
+            val cleanMessage = settings.updateMessage.trim().take(500)
 
             val payload = mapOf(
                 "appName" to cleanName,
@@ -395,7 +526,11 @@ class AdminRepository(
                 "referralBonusCoins" to refBonusCoins,
                 "referralShareUrl" to cleanShareUrl,
                 "latestVersionCode" to latestVerCode,
+                "latestVersionName" to cleanVerName,
                 "apkDownloadUrl" to cleanApkUrl,
+                "updateMessage" to cleanMessage,
+                "forceUpdate" to settings.forceUpdate,
+                "isUpdatePublished" to settings.isUpdatePublished,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("app_config").document("settings").set(payload).await()
@@ -406,6 +541,166 @@ class AdminRepository(
             handleAdminFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun saveAppUpdateConfig(
+        versionCode: Long,
+        versionName: String,
+        apkDownloadUrl: String,
+        updateMessage: String,
+        forceUpdate: Boolean,
+        publish: Boolean,
+        fallbackSettings: AdminAppSettings
+    ): Result<AdminAppUpdateRecord> {
+        val path = "app_config/app_update"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Admin session expired. Please sign in again."))
+            require(versionCode in 1L..100000L) {
+                "Android Version Code must be between 1 and 100000."
+            }
+            val cleanVerCode = versionCode
+            val cleanVerName = versionName.trim().take(40)
+            require(cleanVerName.isNotEmpty()) { "Version Name cannot be empty." }
+
+            val cleanApkUrl = apkDownloadUrl.trim().take(500)
+            if (publish) {
+                require(cleanApkUrl.startsWith("https://", ignoreCase = true) && cleanApkUrl.length > 10) {
+                    "APK Download URL must be a valid direct HTTPS link (https://...)."
+                }
+            }
+            val cleanMsg = updateMessage.trim().take(500)
+            val settingsRef = db.collection("app_config").document("settings")
+            val appUpdateRef = db.collection("app_config").document("app_update")
+
+            Log.i(
+                TAG_APP_UPDATE,
+                "Saving update to Firebase (db=$configuredDatabaseId): publish=$publish, v=$cleanVerName ($cleanVerCode), force=$forceUpdate, url=$cleanApkUrl"
+            )
+
+            db.runTransaction { tx ->
+                val snap = tx.get(settingsRef)
+                val base = if (snap.exists()) snap.toAdminAppSettingsSafe() else fallbackSettings
+                val cleanName = base.appName.trim().ifBlank { AdminAppSettings.DEFAULT_APP_NAME }.take(60)
+                val cleanPreset = base.appLogoPreset.trim().ifBlank { AdminAppSettings.DEFAULT_LOGO_PRESET }.take(40)
+                val cleanLogoUrl = base.appLogoUrl.trim().take(300)
+                val coinsPerRs = base.coinsPerRupee.coerceIn(1L, 100000L)
+                val minRs = base.minWithdrawalRupees.coerceIn(1L, 100000L)
+                val maxRs = base.maxWithdrawalRupees.coerceIn(minRs, 1000000L)
+                val refBonus = base.referralBonusCoins.coerceIn(1L, 100000L)
+                val shareUrl = base.referralShareUrl.trim().take(400)
+
+                val settingsPayload = mapOf(
+                    "appName" to cleanName,
+                    "appLogoPreset" to cleanPreset,
+                    "appLogoUrl" to cleanLogoUrl,
+                    "coinsPerRupee" to coinsPerRs,
+                    "minWithdrawalRupees" to minRs,
+                    "maxWithdrawalRupees" to maxRs,
+                    "referralBonusCoins" to refBonus,
+                    "referralShareUrl" to shareUrl,
+                    "latestVersionCode" to cleanVerCode,
+                    "latestVersionName" to cleanVerName,
+                    "apkDownloadUrl" to cleanApkUrl,
+                    "updateMessage" to cleanMsg,
+                    "forceUpdate" to forceUpdate,
+                    "isUpdatePublished" to publish,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+
+                val appUpdatePayload = mapOf(
+                    "published" to publish,
+                    "versionName" to cleanVerName,
+                    "versionCode" to cleanVerCode,
+                    "apkUrl" to cleanApkUrl,
+                    "updateMessage" to cleanMsg,
+                    "forceUpdate" to forceUpdate,
+                    "targetPackage" to AdminAppSettings.USER_APP_PACKAGE,
+                    "publishedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+
+                tx.set(settingsRef, settingsPayload)
+                tx.set(appUpdateRef, appUpdatePayload)
+            }.await()
+
+            // Verify live server write readback so queued/failed writes never show fake success
+            val verifiedSnap = appUpdateRef.get(Source.SERVER).await()
+            if (!verifiedSnap.exists()) {
+                throw IllegalStateException("Firebase server verification failed: app_config/app_update document missing after commit.")
+            }
+            val verified = verifiedSnap.toAdminAppUpdateRecordSafe()
+            if (verified.published != publish || verified.versionCode != cleanVerCode) {
+                throw IllegalStateException(
+                    "Firebase verification mismatch: server holds published=${verified.published}, code=${verified.versionCode}."
+                )
+            }
+            Log.i(
+                TAG_APP_UPDATE,
+                "Firebase server verified $path: published=${verified.published}, v=${verified.versionName} (${verified.versionCode}), publishedAt=${verified.publishedAt?.toDate()}"
+            )
+            Result.success(verified)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG_APP_UPDATE, "saveAppUpdateConfig FAILED: ${e.message}", e)
+            handleAdminFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun DocumentSnapshot.toAdminAppSettingsSafe(): AdminAppSettings {
+        val code = (getLong("latestVersionCode") ?: getLong("versionCode") ?: AdminAppSettings.DEFAULT_VERSION_CODE)
+            .coerceIn(1L, 100000L)
+        val rawName = (getString("latestVersionName") ?: getString("versionName")).orEmpty().trim()
+        val resolvedPublished = getBoolean("isUpdatePublished")
+            ?: getBoolean("published")
+            ?: getBoolean("updatePublished")
+            ?: false
+        return AdminAppSettings(
+            id = id,
+            appName = getString("appName")?.takeIf { it.isNotBlank() } ?: AdminAppSettings.DEFAULT_APP_NAME,
+            appLogoPreset = getString("appLogoPreset")?.takeIf { it.isNotBlank() } ?: AdminAppSettings.DEFAULT_LOGO_PRESET,
+            appLogoUrl = getString("appLogoUrl").orEmpty(),
+            coinsPerRupee = getLong("coinsPerRupee") ?: AdminAppSettings.DEFAULT_COINS_PER_RUPEE,
+            minWithdrawalRupees = getLong("minWithdrawalRupees") ?: AdminAppSettings.DEFAULT_MIN_WITHDRAWAL_RS,
+            maxWithdrawalRupees = getLong("maxWithdrawalRupees") ?: AdminAppSettings.DEFAULT_MAX_WITHDRAWAL_RS,
+            referralBonusCoins = getLong("referralBonusCoins") ?: AdminAppSettings.DEFAULT_REFERRAL_BONUS_COINS,
+            referralShareUrl = getString("referralShareUrl").orEmpty(),
+            latestVersionCode = code,
+            latestVersionName = rawName.ifBlank { "$code.0" },
+            apkDownloadUrl = (getString("apkDownloadUrl") ?: getString("apkUrl")).orEmpty(),
+            updateMessage = getString("updateMessage").orEmpty(),
+            forceUpdate = getBoolean("forceUpdate") ?: false,
+            isUpdatePublished = resolvedPublished,
+            updatedAt = getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun DocumentSnapshot.toAdminAppUpdateRecordSafe(): AdminAppUpdateRecord {
+        val code = (getLong("versionCode") ?: getLong("latestVersionCode") ?: AdminAppSettings.DEFAULT_VERSION_CODE)
+            .coerceIn(1L, 100000L)
+        val rawName = (getString("versionName") ?: getString("latestVersionName")).orEmpty().trim()
+        return AdminAppUpdateRecord(
+            id = id,
+            published = getBoolean("published")
+                ?: getBoolean("isUpdatePublished")
+                ?: getBoolean("updatePublished")
+                ?: false,
+            versionName = rawName.ifBlank { "$code.0" },
+            versionCode = code,
+            apkUrl = (getString("apkUrl") ?: getString("apkDownloadUrl")).orEmpty(),
+            updateMessage = getString("updateMessage").orEmpty(),
+            forceUpdate = getBoolean("forceUpdate") ?: false,
+            targetPackage = getString("targetPackage")?.takeIf { it.isNotBlank() } ?: AdminAppSettings.USER_APP_PACKAGE,
+            publishedAt = getTimestamp("publishedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            existsOnServer = exists()
+        )
+    }
+
+    companion object {
+        private const val TAG_APP_UPDATE = "AdminAppUpdate"
     }
 
     fun observeUserTransactions(adminUid: String, userId: String): Flow<List<AdminWalletTransactionRecord>> = flow {
@@ -619,4 +914,103 @@ class AdminRepository(
             Result.failure(e)
         }
     }
+
+    // -----------------------------------------------------------------------------------------
+    // News & Announcements (/announcements/{announcementId})
+    // -----------------------------------------------------------------------------------------
+
+    fun observeAnnouncements(adminUid: String): Flow<List<AdminAnnouncementRecord>> = flow {
+        val path = "announcements"
+        emitAll(
+            db.collection("announcements")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AdminAnnouncementRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == adminUid) {
+                        handleAdminFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun saveAnnouncement(
+        existingId: String?,
+        title: String,
+        summary: String,
+        body: String,
+        published: Boolean,
+        authorName: String
+    ): Result<String> {
+        val docId = existingId?.takeIf { it.isNotBlank() }
+            ?: "news_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "announcements/$docId"
+        return try {
+            val cleanTitle = title.trim().take(120)
+            val cleanSummary = summary.trim().take(280)
+            val cleanBody = body.trim().take(3000)
+            val cleanAuthor = authorName.trim().ifBlank { "Errow Plaza Team" }.take(100)
+            require(cleanTitle.isNotEmpty()) { "Title is required." }
+            require(cleanSummary.isNotEmpty()) { "Short summary is required." }
+            require(cleanBody.isNotEmpty()) { "Full announcement text is required." }
+
+            val docRef = db.collection("announcements").document(docId)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "summary" to cleanSummary,
+                        "body" to cleanBody,
+                        "published" to published,
+                        "authorName" to cleanAuthor,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "summary" to cleanSummary,
+                        "body" to cleanBody,
+                        "published" to published,
+                        "authorName" to cleanAuthor,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleAdminFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAnnouncement(announcementId: String): Result<Unit> {
+        val path = "announcements/$announcementId"
+        return try {
+            require(announcementId.isNotBlank()) { "Invalid announcement ID" }
+            db.collection("announcements").document(announcementId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleAdminFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }
+

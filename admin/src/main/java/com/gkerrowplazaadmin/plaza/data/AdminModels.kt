@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
@@ -122,7 +123,13 @@ data class AdminAppSettings(
     val referralBonusCoins: Long = DEFAULT_REFERRAL_BONUS_COINS,
     val referralShareUrl: String = "",
     val latestVersionCode: Long = DEFAULT_VERSION_CODE,
+    val latestVersionName: String = DEFAULT_VERSION_NAME,
     val apkDownloadUrl: String = "",
+    val updateMessage: String = "",
+    val forceUpdate: Boolean = false,
+    @get:PropertyName("isUpdatePublished")
+    @PropertyName("isUpdatePublished")
+    val isUpdatePublished: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     companion object {
@@ -133,6 +140,8 @@ data class AdminAppSettings(
         const val DEFAULT_MAX_WITHDRAWAL_RS = 100L
         const val DEFAULT_REFERRAL_BONUS_COINS = 200L
         const val DEFAULT_VERSION_CODE = 1L
+        const val DEFAULT_VERSION_NAME = "1.0"
+        const val USER_APP_PACKAGE = "com.gkerrowplaza.plaza"
 
         val LOGO_PRESETS = listOf(
             "DEFAULT" to "Original Arrow Icon",
@@ -142,6 +151,40 @@ data class AdminAppSettings(
         )
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAppUpdateRecord(
+    @DocumentId val id: String = "app_update",
+    val published: Boolean = false,
+    val versionName: String = AdminAppSettings.DEFAULT_VERSION_NAME,
+    val versionCode: Long = AdminAppSettings.DEFAULT_VERSION_CODE,
+    val apkUrl: String = "",
+    val updateMessage: String = "",
+    val forceUpdate: Boolean = false,
+    val targetPackage: String = AdminAppSettings.USER_APP_PACKAGE,
+    val publishedAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+    val existsOnServer: Boolean = false
+)
+
+data class AdminUpdateDiagnostics(
+    val firebaseConnected: Boolean = false,
+    val isCheckingConnection: Boolean = false,
+    val serverVerified: Boolean = false,
+    val projectId: String = "",
+    val databaseId: String = "",
+    val collectionDocumentPath: String = "app_config/app_update",
+    val fallbackDocumentPath: String = "app_config/settings",
+    val lastPublishedVersionName: String = "",
+    val lastPublishedVersionCode: Long = 0L,
+    val lastPublishedApkUrl: String = "",
+    val publishedStatus: Boolean = false,
+    val forceUpdate: Boolean = false,
+    val publishedAtMillis: Long? = null,
+    val lastPublishError: String? = null,
+    val userUpdateCheckStatus: String = "Checking Firebase update document..."
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -171,11 +214,26 @@ data class AdminSupportMessageRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AdminAnnouncementRecord(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val summary: String = "",
+    val body: String = "",
+    val published: Boolean = false,
+    val authorName: String = "Errow Plaza Team",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 enum class AdminSection(val title: String) {
     DASHBOARD("Dashboard"),
     USERS("User Management"),
     WITHDRAWALS("Withdrawals"),
     ADMOB("AdMob Ads"),
+    NEWS("News & Updates"),
     CONTACT_US("Contact Us"),
+    APP_UPDATE("App Update"),
     SETTINGS("Settings")
 }

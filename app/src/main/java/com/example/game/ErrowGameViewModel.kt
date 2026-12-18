@@ -44,15 +44,22 @@ class ErrowGameViewModel(
     private val currentUser: FirebaseUser
 ) : ViewModel() {
 
-    private val soundManager = SoundEffectsManager(appContext)
+    private val appCtx: Context = appContext.applicationContext
+    private val initialInstalledVersion = AppUpdateEvaluator.readInstalledAppVersion(appCtx)
+    private val soundManager = SoundEffectsManager(appCtx)
     private val userId: String = currentUser.uid
 
     private val _uiState = MutableStateFlow(
         ErrowGameUiState(
+            userId = userId,
             userEmail = currentUser.email.orEmpty(),
             userDisplayName = currentUser.displayName?.takeIf { it.isNotBlank() }
                 ?: currentUser.email?.substringBefore('@')
-                ?: "Player"
+                ?: "Player",
+            userPhotoUrl = currentUser.photoUrl?.toString().orEmpty(),
+            installedVersionCode = initialInstalledVersion.versionCode,
+            installedVersionName = initialInstalledVersion.versionName,
+            installedPackageName = initialInstalledVersion.packageName
         )
     )
     val uiState: StateFlow<ErrowGameUiState> = _uiState.asStateFlow()
@@ -66,8 +73,11 @@ class ErrowGameViewModel(
     private var lastTapElapsedMs = 0L
     private var lastTappedArrowId = -1L
     private var blockedGuardUntilMs = 0L
+    private var lastSyncedLeaderboardKey = ""
 
     init {
+        // 0. Ensure installed Android package version & fresh server check run at startup
+        refreshAppUpdateState()
         // 1. Local preferences (sound & theme)
         viewModelScope.launch {
             localPrefs.ensureUserInitialized()
@@ -166,6 +176,16 @@ class ErrowGameViewModel(
                                 initializedBoard = true
                                 prepareLevel(doc.currentLevel.toInt().coerceAtLeast(1), resetScreen = false)
                             }
+                            val syncKey = "${doc.displayName}|${doc.totalCoinsEarned}|${doc.coinBalance}|${doc.bestLevel}|${doc.accountStatus}"
+                            if (doc.accountStatus == "ACTIVE" && syncKey != lastSyncedLeaderboardKey) {
+                                lastSyncedLeaderboardKey = syncKey
+                                launch {
+                                    firestoreRepo.syncMyLeaderboardEntry(
+                                        userDoc = doc,
+                                        photoUrl = currentUser.photoUrl?.toString().orEmpty()
+                                    )
+                                }
+                            }
                         } else if (!initializedBoard) {
                             initializedBoard = true
                             prepareLevel(1, resetScreen = false)
@@ -232,6 +252,25 @@ class ErrowGameViewModel(
                     }
                     .collect { settings ->
                         _uiState.update { it.copy(appSettings = settings) }
+                    }
+            }
+
+            // Observe live Admin App Update document (/app_config/app_update)
+            launch {
+                firestoreRepo.observePublishedAppUpdate()
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                    }
+                    .collect { updateDoc ->
+                        _uiState.update {
+                            it.copy(
+                                publishedAppUpdate = updateDoc,
+                                appUpdateCheckError = null
+                            )
+                        }
                     }
             }
 
@@ -321,6 +360,66 @@ class ErrowGameViewModel(
                     }
             }
 
+            // Observe sanitized Top Players leaderboard
+            launch {
+                firestoreRepo.observeTopLeaderboard(limitCount = 50L)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        _uiState.update { it.copy(isLoadingLeaderboard = false) }
+                    }
+                    .collect { entries ->
+                        _uiState.update {
+                            it.copy(
+                                leaderboardEntries = entries,
+                                isLoadingLeaderboard = false
+                            )
+                        }
+                    }
+            }
+
+            // Observe Admin-published Latest News & Announcements
+            launch {
+                firestoreRepo.observePublishedAnnouncements()
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        _uiState.update { it.copy(isLoadingAnnouncements = false) }
+                    }
+                    .collect { news ->
+                        _uiState.update {
+                            it.copy(
+                                announcements = news,
+                                isLoadingAnnouncements = false
+                            )
+                        }
+                    }
+            }
+
+            // Observe per-user real notifications
+            launch {
+                firestoreRepo.observeNotifications(userId)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        _uiState.update { it.copy(isLoadingNotifications = false) }
+                    }
+                    .collect { items ->
+                        _uiState.update {
+                            it.copy(
+                                notifications = items,
+                                isLoadingNotifications = false
+                            )
+                        }
+                    }
+            }
+
             // Auto-delete transaction & finalized withdrawal history older than 30 days
             launch {
                 firestoreRepo.purgeExpiredHistoryOlderThan30Days(userId)
@@ -330,6 +429,43 @@ class ErrowGameViewModel(
 
     fun onShowAppOpenIfReady(activity: Activity?) {
         adMobManager.showAppOpenIfReady(activity)
+    }
+
+    /**
+     * Re-reads the actual installed Android PackageInfo versionCode/versionName and refreshes
+     * Firebase update configuration safely (handles network failures gracefully).
+     */
+    fun refreshAppUpdateState() {
+        val latestInstalled = AppUpdateEvaluator.readInstalledAppVersion(appCtx)
+        _uiState.update { state ->
+            state.copy(
+                installedVersionCode = latestInstalled.versionCode,
+                installedVersionName = latestInstalled.versionName,
+                installedPackageName = latestInstalled.packageName
+            )
+        }
+        viewModelScope.launch {
+            val updateRes = firestoreRepo.fetchPublishedAppUpdateOnce(includeSettingsFallback = true)
+            val settingsRes = firestoreRepo.fetchAppSettingsOnce()
+            val installedAfterFetch = AppUpdateEvaluator.readInstalledAppVersion(appCtx)
+            _uiState.update { state ->
+                state.copy(
+                    installedVersionCode = installedAfterFetch.versionCode,
+                    installedVersionName = installedAfterFetch.versionName,
+                    installedPackageName = installedAfterFetch.packageName,
+                    publishedAppUpdate = updateRes.getOrElse { state.publishedAppUpdate },
+                    appSettings = settingsRes.getOrElse { state.appSettings },
+                    appUpdateCheckError = updateRes.exceptionOrNull()?.message
+                )
+            }
+        }
+    }
+
+    fun onDismissOptionalUpdate() {
+        val eval = _uiState.value.appUpdateEvaluation
+        if (!eval.isForceUpdate) {
+            _uiState.update { it.copy(dismissedOptionalVersionCode = eval.latestVersionCode) }
+        }
     }
 
     fun onStartGame() {
@@ -409,6 +545,96 @@ class ErrowGameViewModel(
             it.copy(
                 screen = GameScreen.WALLET,
                 withdrawalFeedback = null
+            )
+        }
+    }
+
+    fun onOpenLevels() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                previousScreenBeforeSubPage = state.screen.takeIf { it != GameScreen.LEVELS } ?: GameScreen.START,
+                screen = GameScreen.LEVELS,
+                showThemeDialog = false
+            )
+        }
+    }
+
+    fun onPlaySelectedLevel(levelNumber: Int) {
+        soundManager.playClick()
+        val safeLevel = levelNumber.coerceIn(1, _uiState.value.bestLevel.coerceAtLeast(1))
+        prepareLevel(safeLevel, resetScreen = true)
+    }
+
+    fun onOpenNotifications() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                previousScreenBeforeSubPage = state.screen.takeIf { it != GameScreen.NOTIFICATIONS } ?: GameScreen.START,
+                screen = GameScreen.NOTIFICATIONS,
+                showThemeDialog = false
+            )
+        }
+    }
+
+    fun onMarkNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            firestoreRepo.markNotificationRead(userId, notificationId)
+        }
+    }
+
+    fun onMarkAllNotificationsRead() {
+        val unreadIds = _uiState.value.notifications.filter { !it.read }.map { it.id }.filter { it.isNotBlank() }
+        if (unreadIds.isEmpty()) return
+        viewModelScope.launch {
+            firestoreRepo.markAllNotificationsRead(userId, unreadIds)
+        }
+    }
+
+    fun onOpenLeaderboard() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                previousScreenBeforeSubPage = state.screen.takeIf { it != GameScreen.LEADERBOARD } ?: GameScreen.START,
+                screen = GameScreen.LEADERBOARD,
+                showThemeDialog = false
+            )
+        }
+    }
+
+    fun onOpenNewsList(initialAnnouncement: com.example.firebase.AnnouncementDoc? = null) {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                previousScreenBeforeSubPage = state.screen.takeIf { it != GameScreen.NEWS_LIST } ?: GameScreen.START,
+                screen = GameScreen.NEWS_LIST,
+                selectedAnnouncement = initialAnnouncement,
+                showThemeDialog = false
+            )
+        }
+    }
+
+    fun onSelectAnnouncement(doc: com.example.firebase.AnnouncementDoc?) {
+        _uiState.update { it.copy(selectedAnnouncement = doc) }
+    }
+
+    fun onOpenEarnCoins() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                previousScreenBeforeSubPage = state.screen.takeIf { it != GameScreen.EARN_COINS } ?: GameScreen.START,
+                screen = GameScreen.EARN_COINS,
+                showThemeDialog = false
+            )
+        }
+    }
+
+    fun onCloseSubPage() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                screen = GameScreen.START,
+                selectedAnnouncement = null
             )
         }
     }

@@ -690,7 +690,7 @@ test("Admin updates latestVersionCode & apkDownloadUrl while user claims Spin, S
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validNewUser(ALICE_UID)));
 
   // Non-admin user cannot update app_config/settings version/APK URL
-  const versionSettings = {
+  const draftUpdateSettings = {
     appName: "GK Errow plaza",
     appLogoPreset: "DEFAULT",
     appLogoUrl: "",
@@ -699,24 +699,51 @@ test("Admin updates latestVersionCode & apkDownloadUrl while user claims Spin, S
     maxWithdrawalRupees: 100,
     referralBonusCoins: 200,
     referralShareUrl: "https://example.com/share",
-    latestVersionCode: 2,
-    apkDownloadUrl: "https://example.com/gkerrow-v2.apk",
+    latestVersionCode: 3,
+    latestVersionName: "3.0",
+    apkDownloadUrl: "https://example.com/gkerrow-v3.apk",
+    updateMessage: "Bug fixes and faster gameplay!",
+    forceUpdate: true,
+    isUpdatePublished: false,
     updatedAt: now,
   };
-  await assertFails(aliceDb.collection("app_config").doc("settings").set(versionSettings));
+  await assertFails(aliceDb.collection("app_config").doc("settings").set(draftUpdateSettings));
 
-  // Admin updates latestVersionCode to 2 and sets apkDownloadUrl
-  await assertSucceeds(adminDb.collection("app_config").doc("settings").set(versionSettings));
-  const settingsSnap = await assertSucceeds(aliceDb.collection("app_config").doc("settings").get());
-  if (settingsSnap.data().latestVersionCode !== 2) {
-    throw new Error("Expected latestVersionCode == 2");
+  // Admin can save an unpublished draft first
+  await assertSucceeds(adminDb.collection("app_config").doc("settings").set(draftUpdateSettings));
+  const draftSnap = await assertSucceeds(aliceDb.collection("app_config").doc("settings").get());
+  if (draftSnap.data().isUpdatePublished !== false) {
+    throw new Error("Expected isUpdatePublished == false for draft");
   }
 
-  // Invalid latestVersionCode (0) fails rules validation
+  // Admin publishes update (v3, forceUpdate: true, isUpdatePublished: true)
+  const publishedUpdateSettings = {
+    ...draftUpdateSettings,
+    isUpdatePublished: true,
+    updatedAt: new Date(Date.now() - 500),
+  };
+  await assertSucceeds(adminDb.collection("app_config").doc("settings").set(publishedUpdateSettings));
+  const settingsSnap = await assertSucceeds(aliceDb.collection("app_config").doc("settings").get());
+  if (
+    settingsSnap.data().latestVersionCode !== 3 ||
+    settingsSnap.data().latestVersionName !== "3.0" ||
+    settingsSnap.data().forceUpdate !== true ||
+    settingsSnap.data().isUpdatePublished !== true
+  ) {
+    throw new Error("Expected published v3 app update fields");
+  }
+
+  // Invalid latestVersionCode (0) or invalid forceUpdate type fails rules validation
   await assertFails(
     adminDb.collection("app_config").doc("settings").set({
-      ...versionSettings,
+      ...publishedUpdateSettings,
       latestVersionCode: 0,
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("settings").set({
+      ...publishedUpdateSettings,
+      forceUpdate: "yes",
     })
   );
 
@@ -783,6 +810,164 @@ test("Admin updates latestVersionCode & apkDownloadUrl while user claims Spin, S
   );
 });
 
+test("Admin publishes /app_config/app_update with exact fields and User App reads while writes remain admin-only", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
 
+  const validUpdateDoc = {
+    published: true,
+    versionName: "3.1",
+    versionCode: 4,
+    apkUrl: "https://example.com/gkerrow-v3.1.apk",
+    updateMessage: "Bug fixes and faster gameplay!",
+    forceUpdate: true,
+    targetPackage: "com.gkerrowplaza.plaza",
+    publishedAt: now,
+    updatedAt: now,
+  };
 
+  // Non-admin or unauthenticated user cannot write app_update
+  await assertFails(unauthDb.collection("app_config").doc("app_update").set(validUpdateDoc));
+  await assertFails(aliceDb.collection("app_config").doc("app_update").set(validUpdateDoc));
+
+  // Admin publishes update
+  await assertSucceeds(adminDb.collection("app_config").doc("app_update").set(validUpdateDoc));
+
+  // Both signed-in users and pre-login startup checks can read app_update, but cannot list /app_config
+  const snapSignedIn = await assertSucceeds(aliceDb.collection("app_config").doc("app_update").get());
+  const snapUnauth = await assertSucceeds(unauthDb.collection("app_config").doc("app_update").get());
+  await assertFails(unauthDb.collection("app_config").get());
+  await assertFails(aliceDb.collection("app_config").get());
+
+  if (
+    snapSignedIn.data().published !== true ||
+    snapSignedIn.data().versionCode !== 4 ||
+    snapSignedIn.data().versionName !== "3.1" ||
+    snapSignedIn.data().forceUpdate !== true ||
+    snapUnauth.data().versionCode !== 4
+  ) {
+    throw new Error("Expected exact published fields on app_config/app_update");
+  }
+
+  // Wrong package name or invalid versionCode is rejected even for Admin
+  await assertFails(
+    adminDb.collection("app_config").doc("app_update").set({
+      ...validUpdateDoc,
+      targetPackage: "com.wrong.pkg",
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("app_update").set({
+      ...validUpdateDoc,
+      versionCode: 0,
+    })
+  );
+});
+
+test("Leaderboard enforces zero-PII & score parity; announcements & notifications enforce ownership and publish flag", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Create Alice user doc with real stats
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validNewUser(ALICE_UID)));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coinBalance: 500,
+      totalCoinsEarned: 750,
+      bestLevel: 4,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice syncs her exact stats to /leaderboard/{ALICE_UID}
+  const validLeaderboard = {
+    userId: ALICE_UID,
+    displayName: "Alice Player",
+    photoUrl: "https://example.com/alice.jpg",
+    totalCoinsEarned: 750,
+    coinBalance: 500,
+    bestLevel: 4,
+    updatedAt: now,
+  };
+  await assertSucceeds(aliceDb.collection("leaderboard").doc(ALICE_UID).set(validLeaderboard));
+
+  // Alice CANNOT spoof a higher leaderboard score or include email PII
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      ...validLeaderboard,
+      totalCoinsEarned: 999999,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      ...validLeaderboard,
+      email: "alice@example.com",
+    })
+  );
+
+  // Bob can read/list /leaderboard but cannot overwrite Alice or unauthenticated read
+  await assertFails(unauthDb.collection("leaderboard").get());
+  await assertSucceeds(bobDb.collection("leaderboard").get());
+  await assertFails(bobDb.collection("leaderboard").doc(ALICE_UID).set(validLeaderboard));
+
+  // Announcements: Admin creates one draft and one published
+  const publishedNews = {
+    title: "Weekend Double Coins!",
+    summary: "Earn extra rewards across all puzzle levels.",
+    body: "Play levels this weekend to unlock bonus rewards and leaderboard ranks.",
+    published: true,
+    authorName: "Errow Plaza Team",
+    createdAt: now,
+    updatedAt: now,
+  };
+  const draftNews = {
+    ...publishedNews,
+    title: "Secret Draft",
+    published: false,
+  };
+  await assertFails(aliceDb.collection("announcements").doc("news_1").set(publishedNews));
+  await assertSucceeds(adminDb.collection("announcements").doc("news_1").set(publishedNews));
+  await assertSucceeds(adminDb.collection("announcements").doc("news_draft").set(draftNews));
+
+  // Signed-in user can query published == true, cannot read draft or unfiltered list
+  await assertSucceeds(aliceDb.collection("announcements").where("published", "==", true).get());
+  await assertFails(aliceDb.collection("announcements").get());
+  await assertFails(aliceDb.collection("announcements").doc("news_draft").get());
+  await assertSucceeds(adminDb.collection("announcements").get());
+
+  // Notifications: Admin & owner create/read/mark-read; Bob blocked from Alice's notifications
+  const notifDoc = {
+    userId: ALICE_UID,
+    title: "Withdrawal Paid",
+    message: "Your Rs 10 withdrawal was approved.",
+    notificationType: "WITHDRAWAL",
+    read: false,
+    createdAt: now,
+  };
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_1").set(notifDoc)
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_1").update({
+      read: true,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_1").update({
+      title: "Tampered",
+      read: true,
+    })
+  );
+});
 

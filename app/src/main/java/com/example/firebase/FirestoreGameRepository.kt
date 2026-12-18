@@ -1,6 +1,7 @@
 package com.example.firebase
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.data.ClaimRewardResult
 import com.example.data.GamePreferencesRepository
@@ -17,6 +18,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -270,8 +272,7 @@ class FirestoreGameRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(AppSettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?: AppSettingsDoc()
+                        snap.toAppSettingsDocSafe()
                     } else {
                         AppSettingsDoc()
                     }
@@ -285,9 +286,133 @@ class FirestoreGameRepository(
                     if (toLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(toLog, OperationType.GET, path)
                     }
+                    // Emit safe defaults on offline read failure rather than crashing gameplay
                     emit(AppSettingsDoc())
                 }
         )
+    }
+
+    /**
+     * Real-time listener on /app_config/app_update (readable both before and after sign-in).
+     */
+    fun observePublishedAppUpdate(): Flow<PublishedAppUpdateDoc> = flow {
+        val path = "app_config/app_update"
+        emitAll(
+            db.collection("app_config").document("app_update")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toPublishedAppUpdateDocSafe().also {
+                            Log.i(
+                                TAG_USER_UPDATE,
+                                "Realtime $path: published=${it.published}, v=${it.versionName} (${it.versionCode}), force=${it.forceUpdate}"
+                            )
+                        }
+                    } else {
+                        PublishedAppUpdateDoc(existsOnServer = false)
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null) {
+                        Log.e(TAG_USER_UPDATE, "Realtime listener error on $path: ${toLog.message}", toLog)
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    emit(PublishedAppUpdateDoc(existsOnServer = false))
+                }
+        )
+    }
+
+    /**
+     * Fetches the latest published update from Firebase Server on app start and resume.
+     * Primary source: /app_config/app_update.
+     * Backwards-compatible fallback (when signed in and app_update is absent): /app_config/settings.
+     */
+    suspend fun fetchPublishedAppUpdateOnce(
+        includeSettingsFallback: Boolean = (auth.currentUser != null)
+    ): Result<PublishedAppUpdateDoc> {
+        val updatePath = "app_config/app_update"
+        return try {
+            val updateRef = db.collection("app_config").document("app_update")
+            val updateSnap = try {
+                updateRef.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (serverErr: Exception) {
+                Log.w(TAG_USER_UPDATE, "Server read failed on $updatePath (${serverErr.message}); trying cache/default.")
+                updateRef.get(Source.DEFAULT).await()
+            }
+
+            if (updateSnap.exists()) {
+                val parsed = updateSnap.toPublishedAppUpdateDocSafe()
+                Log.i(
+                    TAG_USER_UPDATE,
+                    "Fetched $updatePath: published=${parsed.published}, v=${parsed.versionName} (${parsed.versionCode}), force=${parsed.forceUpdate}, url=${parsed.apkUrl}"
+                )
+                return Result.success(parsed)
+            }
+
+            if (includeSettingsFallback && auth.currentUser != null) {
+                val settingsRes = fetchAppSettingsOnce()
+                settingsRes.onSuccess { settings ->
+                    val legacy = AppUpdateConfigMapper.fromAppSettings(settings)
+                    Log.i(
+                        TAG_USER_UPDATE,
+                        "$updatePath missing; fallback app_config/settings: published=${legacy.published}, v=${legacy.versionName} (${legacy.versionCode})"
+                    )
+                    return Result.success(legacy)
+                }.onFailure { err ->
+                    Log.e(TAG_USER_UPDATE, "Fallback app_config/settings fetch failed: ${err.message}", err)
+                    return Result.failure(err)
+                }
+            }
+
+            Log.i(TAG_USER_UPDATE, "$updatePath does not exist yet on Firebase.")
+            Result.success(PublishedAppUpdateDoc(existsOnServer = false))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG_USER_UPDATE, "fetchPublishedAppUpdateOnce failed: ${e.message}", e)
+            handleFirestoreError(e, OperationType.GET, updatePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Refreshes app_config/settings directly from Firebase server (falling back safely to default source/cache
+     * on network loss without crashing).
+     */
+    suspend fun fetchAppSettingsOnce(): Result<AppSettingsDoc> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        val path = "app_config/settings"
+        return try {
+            val ref = db.collection("app_config").document("settings")
+            val snap = try {
+                ref.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ref.get(Source.DEFAULT).await()
+            }
+            val parsed = if (snap.exists()) {
+                snap.toAppSettingsDocSafe()
+            } else {
+                AppSettingsDoc()
+            }
+            Result.success(parsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.GET, path)
+            }
+            Result.failure(e)
+        }
     }
 
     fun observeBankAccounts(userId: String): Flow<List<BankAccountDoc>> = flow {
@@ -623,7 +748,7 @@ class FirestoreGameRepository(
                 val userSnap = tx.get(userRef)
                 val settingsSnap = tx.get(settingsRef)
                 val liveSettings = if (settingsSnap.exists()) {
-                    settingsSnap.toObject(AppSettingsDoc::class.java) ?: fallbackSettings
+                    settingsSnap.toAppSettingsDocSafe()
                 } else {
                     fallbackSettings
                 }
@@ -1503,6 +1628,167 @@ class FirestoreGameRepository(
         }
     }
 
+    // -----------------------------------------------------------------------------------------
+    // Sanitized Leaderboard (/leaderboard/{uid}), Announcements (/announcements), Notifications
+    // -----------------------------------------------------------------------------------------
+
+    fun observeTopLeaderboard(limitCount: Long = 50L): Flow<List<LeaderboardEntryDoc>> = flow {
+        val uid = requireUserId()
+        val path = "leaderboard"
+        emitAll(
+            db.collection("leaderboard")
+                .limit(limitCount.coerceIn(1L, 100L))
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        LeaderboardEntryDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<LeaderboardEntryDoc> { it.totalCoinsEarned }
+                            .thenByDescending { it.bestLevel }
+                            .thenByDescending { it.coinBalance }
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun syncMyLeaderboardEntry(
+        userDoc: UserAccountDoc,
+        photoUrl: String
+    ): Result<Unit> {
+        val uid = userDoc.userId.ifBlank { userDoc.id }
+        val path = "leaderboard/$uid"
+        return try {
+            val currentUid = requireUserId()
+            if (uid != currentUid || userDoc.accountStatus != "ACTIVE") {
+                return Result.success(Unit)
+            }
+            val safeName = userDoc.displayName.trim().ifBlank { "Player" }.take(100)
+            val safePhoto = photoUrl.trim().take(500).let {
+                if (it.startsWith("https://", ignoreCase = true)) it else ""
+            }
+            val payload = mapOf(
+                "userId" to currentUid,
+                "displayName" to safeName,
+                "photoUrl" to safePhoto,
+                "totalCoinsEarned" to userDoc.totalCoinsEarned.coerceAtLeast(0L),
+                "coinBalance" to userDoc.coinBalance.coerceAtLeast(0L),
+                "bestLevel" to userDoc.bestLevel.coerceAtLeast(1L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("leaderboard").document(currentUid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observePublishedAnnouncements(): Flow<List<AnnouncementDoc>> = flow {
+        val uid = requireUserId()
+        val path = "announcements"
+        emitAll(
+            db.collection("announcements")
+                .whereEqualTo("published", true)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AnnouncementDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeNotifications(userId: String): Flow<List<UserNotificationDoc>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "users/$userId/notifications"
+        emitAll(
+            db.collection("users").document(userId).collection("notifications")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        UserNotificationDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun markNotificationRead(userId: String, notificationId: String): Result<Unit> {
+        val path = "users/$userId/notifications/$notificationId"
+        return try {
+            val currentUid = requireUserId()
+            if (currentUid != userId) return Result.failure(IllegalStateException("Forbidden"))
+            db.collection("users").document(userId)
+                .collection("notifications").document(notificationId)
+                .update("read", true)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(userId: String, unreadIds: List<String>): Result<Unit> {
+        val path = "users/$userId/notifications"
+        return try {
+            val currentUid = requireUserId()
+            if (currentUid != userId || unreadIds.isEmpty()) return Result.success(Unit)
+            val batch = db.batch()
+            unreadIds.take(40).forEach { id ->
+                val ref = db.collection("users").document(userId)
+                    .collection("notifications").document(id)
+                batch.update(ref, "read", true)
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun generateReferralCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = java.security.SecureRandom()
@@ -1513,6 +1799,7 @@ class FirestoreGameRepository(
     }
 
     companion object {
+        private const val TAG_USER_UPDATE = "UserAppUpdate"
         const val COINS_PER_RUPEE = 1000L
         const val MIN_WITHDRAW_RS = 10
         const val MAX_WITHDRAW_RS = 100

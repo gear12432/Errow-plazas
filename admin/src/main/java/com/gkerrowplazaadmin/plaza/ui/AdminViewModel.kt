@@ -3,12 +3,15 @@ package com.gkerrowplazaadmin.plaza.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gkerrowplazaadmin.plaza.data.AdminAdMobConfig
+import com.gkerrowplazaadmin.plaza.data.AdminAnnouncementRecord
 import com.gkerrowplazaadmin.plaza.data.AdminAppSettings
+import com.gkerrowplazaadmin.plaza.data.AdminAppUpdateRecord
 import com.gkerrowplazaadmin.plaza.data.AdminBankAccountRecord
 import com.gkerrowplazaadmin.plaza.data.AdminRepository
 import com.gkerrowplazaadmin.plaza.data.AdminSection
 import com.gkerrowplazaadmin.plaza.data.AdminSupportChatRecord
 import com.gkerrowplazaadmin.plaza.data.AdminSupportMessageRecord
+import com.gkerrowplazaadmin.plaza.data.AdminUpdateDiagnostics
 import com.gkerrowplazaadmin.plaza.data.AdminUserRecord
 import com.gkerrowplazaadmin.plaza.data.AdminWalletTransactionRecord
 import com.gkerrowplazaadmin.plaza.data.AdminWithdrawalRecord
@@ -32,10 +35,13 @@ data class AdminUiState(
     val withdrawals: List<AdminWithdrawalRecord> = emptyList(),
     val adMobConfig: AdminAdMobConfig = AdminAdMobConfig(),
     val appSettings: AdminAppSettings = AdminAppSettings(),
+    val appUpdateRecord: AdminAppUpdateRecord = AdminAppUpdateRecord(),
+    val updateDiagnostics: AdminUpdateDiagnostics = AdminUpdateDiagnostics(),
     val selectedUserDetailsId: String? = null,
     val selectedUserTransactions: List<AdminWalletTransactionRecord> = emptyList(),
     val selectedUserBankAccounts: List<AdminBankAccountRecord> = emptyList(),
     val supportChats: List<AdminSupportChatRecord> = emptyList(),
+    val announcements: List<AdminAnnouncementRecord> = emptyList(),
     val selectedChatUserId: String? = null,
     val selectedChatUserName: String = "",
     val selectedChatUserEmail: String = "",
@@ -69,8 +75,16 @@ class AdminViewModel(
     private val currentUser: FirebaseUser
 ) : ViewModel() {
 
+    private val initialFirebaseTarget = repository.getFirebaseTargetInfo()
+
     private val _uiState = MutableStateFlow(
-        AdminUiState(adminEmail = currentUser.email.orEmpty())
+        AdminUiState(
+            adminEmail = currentUser.email.orEmpty(),
+            updateDiagnostics = AdminUpdateDiagnostics(
+                projectId = initialFirebaseTarget.first,
+                databaseId = initialFirebaseTarget.second
+            )
+        )
     )
     val uiState: StateFlow<AdminUiState> = _uiState.asStateFlow()
 
@@ -141,7 +155,53 @@ class AdminViewModel(
                         if (fsErr == null && error is CancellationException) throw error
                     }
                     .collect { settings ->
-                        _uiState.update { it.copy(appSettings = settings) }
+                        _uiState.update { state ->
+                            val updatedDiag = if (!state.appUpdateRecord.existsOnServer) {
+                                buildDiagnosticsFromSettings(state.updateDiagnostics, settings)
+                            } else {
+                                state.updateDiagnostics
+                            }
+                            state.copy(
+                                appSettings = settings,
+                                updateDiagnostics = updatedDiag
+                            )
+                        }
+                    }
+            }
+
+            launch {
+                repository.observeAppUpdateRecord(uid)
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                        _uiState.update { state ->
+                            state.copy(
+                                updateDiagnostics = state.updateDiagnostics.copy(
+                                    firebaseConnected = false,
+                                    lastPublishError = "Observer error: ${error.message}"
+                                )
+                            )
+                        }
+                    }
+                    .collect { record ->
+                        _uiState.update { state ->
+                            val updatedDiag = if (record.existsOnServer) {
+                                buildDiagnosticsFromRecord(
+                                    current = state.updateDiagnostics,
+                                    record = record,
+                                    serverVerified = state.updateDiagnostics.serverVerified,
+                                    lastError = state.updateDiagnostics.lastPublishError
+                                )
+                            } else {
+                                buildDiagnosticsFromSettings(state.updateDiagnostics, state.appSettings)
+                            }
+                            state.copy(
+                                appUpdateRecord = record,
+                                updateDiagnostics = updatedDiag
+                            )
+                        }
                     }
             }
 
@@ -157,6 +217,21 @@ class AdminViewModel(
                         _uiState.update { it.copy(supportChats = chats) }
                     }
             }
+
+            launch {
+                repository.observeAnnouncements(uid)
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { items ->
+                        _uiState.update { it.copy(announcements = items) }
+                    }
+            }
+
+            onVerifyAppUpdateConnection()
         }
     }
 
@@ -334,6 +409,268 @@ class AdminViewModel(
         }
     }
 
+    fun onPublishAppUpdate(
+        versionCode: Long,
+        versionName: String,
+        apkDownloadUrl: String,
+        updateMessage: String,
+        forceUpdate: Boolean
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveAppUpdateConfig(
+                versionCode = versionCode,
+                versionName = versionName,
+                apkDownloadUrl = apkDownloadUrl,
+                updateMessage = updateMessage,
+                forceUpdate = forceUpdate,
+                publish = true,
+                fallbackSettings = _uiState.value.appSettings
+            )
+            result.fold(
+                onSuccess = { verifiedRecord ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            appUpdateRecord = verifiedRecord,
+                            updateDiagnostics = buildDiagnosticsFromRecord(
+                                current = state.updateDiagnostics,
+                                record = verifiedRecord,
+                                serverVerified = true,
+                                lastError = null
+                            ),
+                            statusMessage = "Firebase verified! Published v${verifiedRecord.versionName} (Code ${verifiedRecord.versionCode}) live to users."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed to publish update to Firebase"
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            errorMessage = msg,
+                            updateDiagnostics = state.updateDiagnostics.copy(
+                                firebaseConnected = false,
+                                serverVerified = false,
+                                lastPublishError = msg
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onSaveDraftAppUpdate(
+        versionCode: Long,
+        versionName: String,
+        apkDownloadUrl: String,
+        updateMessage: String,
+        forceUpdate: Boolean
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveAppUpdateConfig(
+                versionCode = versionCode,
+                versionName = versionName,
+                apkDownloadUrl = apkDownloadUrl,
+                updateMessage = updateMessage,
+                forceUpdate = forceUpdate,
+                publish = false,
+                fallbackSettings = _uiState.value.appSettings
+            )
+            result.fold(
+                onSuccess = { verifiedRecord ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            appUpdateRecord = verifiedRecord,
+                            updateDiagnostics = buildDiagnosticsFromRecord(
+                                current = state.updateDiagnostics,
+                                record = verifiedRecord,
+                                serverVerified = true,
+                                lastError = null
+                            ),
+                            statusMessage = "Update draft saved & verified on Firebase (hidden from users)."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed to save draft"
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            errorMessage = msg,
+                            updateDiagnostics = state.updateDiagnostics.copy(
+                                serverVerified = false,
+                                lastPublishError = msg
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onUnpublishAppUpdate() {
+        val rec = _uiState.value.appUpdateRecord
+        val current = _uiState.value.appSettings
+        val verCode = if (rec.existsOnServer) rec.versionCode else current.latestVersionCode
+        val verName = if (rec.existsOnServer) rec.versionName else current.latestVersionName
+        val url = if (rec.existsOnServer) rec.apkUrl else current.apkDownloadUrl
+        val msg = if (rec.existsOnServer) rec.updateMessage else current.updateMessage
+        val force = if (rec.existsOnServer) rec.forceUpdate else current.forceUpdate
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveAppUpdateConfig(
+                versionCode = verCode,
+                versionName = verName,
+                apkDownloadUrl = url,
+                updateMessage = msg,
+                forceUpdate = force,
+                publish = false,
+                fallbackSettings = current
+            )
+            result.fold(
+                onSuccess = { verifiedRecord ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            appUpdateRecord = verifiedRecord,
+                            updateDiagnostics = buildDiagnosticsFromRecord(
+                                current = state.updateDiagnostics,
+                                record = verifiedRecord,
+                                serverVerified = true,
+                                lastError = null
+                            ),
+                            statusMessage = "App update unpublished & verified on Firebase."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val errMsg = err.message ?: "Failed to unpublish update"
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            errorMessage = errMsg,
+                            updateDiagnostics = state.updateDiagnostics.copy(
+                                serverVerified = false,
+                                lastPublishError = errMsg
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onVerifyAppUpdateConnection() {
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    updateDiagnostics = state.updateDiagnostics.copy(
+                        isCheckingConnection = true
+                    )
+                )
+            }
+            val result = repository.verifyAppUpdateOnServer()
+            result.fold(
+                onSuccess = { record ->
+                    _uiState.update { state ->
+                        state.copy(
+                            appUpdateRecord = if (record.existsOnServer) record else state.appUpdateRecord,
+                            updateDiagnostics = buildDiagnosticsFromRecord(
+                                current = state.updateDiagnostics.copy(isCheckingConnection = false),
+                                record = record,
+                                serverVerified = true,
+                                lastError = null
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val errMsg = err.message ?: "Unable to reach Firebase server"
+                    _uiState.update { state ->
+                        state.copy(
+                            updateDiagnostics = state.updateDiagnostics.copy(
+                                isCheckingConnection = false,
+                                firebaseConnected = false,
+                                serverVerified = false,
+                                lastPublishError = errMsg,
+                                userUpdateCheckStatus = "Firebase read error: $errMsg"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun buildDiagnosticsFromRecord(
+        current: AdminUpdateDiagnostics,
+        record: AdminAppUpdateRecord,
+        serverVerified: Boolean,
+        lastError: String?
+    ): AdminUpdateDiagnostics {
+        val (projId, dbId) = repository.getFirebaseTargetInfo()
+        val hasDirectHttps = record.apkUrl.startsWith("https://", ignoreCase = true)
+        val userCheckSummary = when {
+            !record.published ->
+                "Update is unpublished (Draft). User App will NOT show any update popup."
+            !hasDirectHttps ->
+                "Blocked: apkUrl must start with https:// before User App will show Update Dialog."
+            else ->
+                "LIVE on Firebase: User App (< versionCode ${record.versionCode} on ${record.targetPackage}) " +
+                    "will show ${if (record.forceUpdate) "FORCE" else "OPTIONAL"} Update Dialog for v${record.versionName} (${record.versionCode})."
+        }
+        return current.copy(
+            firebaseConnected = true,
+            isCheckingConnection = false,
+            serverVerified = serverVerified && record.existsOnServer,
+            projectId = projId,
+            databaseId = dbId,
+            collectionDocumentPath = if (record.existsOnServer) "app_config/app_update" else "app_config/settings (legacy)",
+            lastPublishedVersionName = record.versionName,
+            lastPublishedVersionCode = record.versionCode,
+            lastPublishedApkUrl = record.apkUrl,
+            publishedStatus = record.published,
+            forceUpdate = record.forceUpdate,
+            publishedAtMillis = record.publishedAt?.toDate()?.time ?: record.updatedAt?.toDate()?.time,
+            lastPublishError = lastError,
+            userUpdateCheckStatus = userCheckSummary
+        )
+    }
+
+    private fun buildDiagnosticsFromSettings(
+        current: AdminUpdateDiagnostics,
+        settings: AdminAppSettings
+    ): AdminUpdateDiagnostics {
+        val (projId, dbId) = repository.getFirebaseTargetInfo()
+        val hasDirectHttps = settings.apkDownloadUrl.startsWith("https://", ignoreCase = true)
+        val userCheckSummary = when {
+            !settings.isUpdatePublished ->
+                "Update is unpublished (Draft). Click Publish Update to push to app_config/app_update."
+            !hasDirectHttps ->
+                "Blocked: APK URL must be https:// before User App shows the update dialog."
+            else ->
+                "LIVE via app_config/settings: User App (< versionCode ${settings.latestVersionCode}) detects v${settings.latestVersionName}; click Publish Update to also sync app_config/app_update."
+        }
+        return current.copy(
+            firebaseConnected = true,
+            projectId = projId,
+            databaseId = dbId,
+            collectionDocumentPath = "app_config/settings",
+            lastPublishedVersionName = settings.latestVersionName,
+            lastPublishedVersionCode = settings.latestVersionCode,
+            lastPublishedApkUrl = settings.apkDownloadUrl,
+            publishedStatus = settings.isUpdatePublished,
+            forceUpdate = settings.forceUpdate,
+            publishedAtMillis = settings.updatedAt?.toDate()?.time,
+            userUpdateCheckStatus = userCheckSummary
+        )
+    }
+
     fun onSaveSupportEmail(gmailId: String) {
         val cleanEmail = gmailId.trim()
         if (cleanEmail.length < 5 || !cleanEmail.contains("@") || !cleanEmail.contains(".")) {
@@ -343,6 +680,42 @@ class AdminViewModel(
         val updatedConfig = _uiState.value.adMobConfig.copy(supportEmail = cleanEmail)
         runAction(successMsg = "Contact Gmail saved live: $cleanEmail") {
             repository.saveAdMobConfig(updatedConfig)
+        }
+    }
+
+    fun onSaveAnnouncement(
+        existingId: String?,
+        title: String,
+        summary: String,
+        body: String,
+        published: Boolean,
+        authorName: String
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveAnnouncement(
+                existingId = existingId,
+                title = title,
+                summary = summary,
+                body = body,
+                published = published,
+                authorName = authorName
+            )
+            result.fold(
+                onSuccess = {
+                    val label = if (published) "Announcement published live!" else "Announcement saved as draft."
+                    _uiState.update { it.copy(isBusy = false, statusMessage = label) }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to save announcement") }
+                }
+            )
+        }
+    }
+
+    fun onDeleteAnnouncement(announcementId: String) {
+        runAction(successMsg = "Announcement deleted.") {
+            repository.deleteAnnouncement(announcementId)
         }
     }
 

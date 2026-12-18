@@ -243,12 +243,57 @@ service cloud.firestore {
              (!('referralBonusCoins' in data) || (data.referralBonusCoins is int && data.referralBonusCoins >= 1 && data.referralBonusCoins <= 100000)) &&
              (!('referralShareUrl' in data) || (data.referralShareUrl is string && data.referralShareUrl.size() <= 400)) &&
              (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000)) &&
+             (!('latestVersionName' in data) || (data.latestVersionName is string && data.latestVersionName.size() <= 40)) &&
              (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 500)) &&
+             (!('updateMessage' in data) || (data.updateMessage is string && data.updateMessage.size() <= 500)) &&
+             (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+             (!('isUpdatePublished' in data) || data.isUpdatePublished is bool) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppUpdateConfig(data) {
+      return data.published is bool &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 100000 &&
+             data.apkUrl is string && data.apkUrl.size() <= 500 &&
+             data.updateMessage is string && data.updateMessage.size() <= 500 &&
+             data.forceUpdate is bool &&
+             data.targetPackage is string && data.targetPackage == 'com.gkerrowplaza.plaza' &&
+             data.publishedAt is timestamp && data.publishedAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidAdminMember(data) {
       return data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.photoUrl is string && data.photoUrl.size() <= 500 &&
+             data.totalCoinsEarned is int && data.totalCoinsEarned >= 0 && data.totalCoinsEarned <= 100000000 &&
+             data.coinBalance is int && data.coinBalance >= 0 && data.coinBalance <= 100000000 &&
+             data.bestLevel is int && data.bestLevel >= 1 && data.bestLevel <= 100000 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 3000 &&
+             data.published is bool &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserNotification(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+             data.notificationType is string && data.notificationType in ['SYSTEM', 'REWARD', 'WITHDRAWAL', 'REFERRAL', 'NEWS'] &&
+             data.read is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -397,6 +442,36 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId) && isValidId(bankId) && (isOwner(userId) || isAdmin());
       }
+
+      // --- Subcollection: /users/{userId}/notifications/{notificationId} ---
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notificationId) &&
+                         (isAdmin() || isOwner(userId)) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'message', 'notificationType', 'read', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'message', 'notificationType', 'read', 'createdAt'
+                         ]) &&
+                         isValidUserNotification(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notificationId) &&
+                         (isOwner(userId) || isAdmin()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                         incoming().read is bool;
+
+        allow delete: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     // --- Collection: /withdrawals/{withdrawalId} ---
@@ -449,7 +524,10 @@ service cloud.firestore {
 
     // --- Collection: /app_config/{configId} ---
     match /app_config/{configId} {
-      allow get: if isValidId(configId) && configId in ['admob', 'settings'] && isSignedIn();
+      allow get: if isValidId(configId) && (
+                    (configId in ['admob', 'settings'] && isSignedIn()) ||
+                    configId == 'app_update'
+                  );
       allow list: if isAdmin();
 
       allow create, update: if isSignedIn() &&
@@ -482,9 +560,24 @@ service cloud.firestore {
                                      'appName', 'appLogoPreset', 'appLogoUrl',
                                      'coinsPerRupee', 'minWithdrawalRupees', 'maxWithdrawalRupees',
                                      'referralBonusCoins', 'referralShareUrl',
-                                     'latestVersionCode', 'apkDownloadUrl', 'updatedAt'
+                                     'latestVersionCode', 'latestVersionName', 'apkDownloadUrl',
+                                     'updateMessage', 'forceUpdate', 'isUpdatePublished',
+                                     'updatedAt'
                                    ]) &&
                                    isValidAppSettings(incoming())
+                                 ) ||
+                                 (configId == 'app_update' &&
+                                   incoming().keys().hasAll([
+                                     'published', 'versionName', 'versionCode', 'apkUrl',
+                                     'updateMessage', 'forceUpdate', 'targetPackage',
+                                     'publishedAt', 'updatedAt'
+                                   ]) &&
+                                   incoming().keys().hasOnly([
+                                     'published', 'versionName', 'versionCode', 'apkUrl',
+                                     'updateMessage', 'forceUpdate', 'targetPackage',
+                                     'publishedAt', 'updatedAt'
+                                   ]) &&
+                                   isValidAppUpdateConfig(incoming())
                                  )
                                );
 
@@ -639,6 +732,67 @@ service cloud.firestore {
                        );
 
       allow delete: if isValidId(claimedByUid) && isAdmin();
+    }
+
+    // --- Collection: /leaderboard/{userId} ---
+    // Sanitized leaderboard: exposes ONLY non-PII rank data (displayName, photoUrl, coins, bestLevel).
+    // Regular users can only sync their own entry matching their authoritative /users/{uid} record.
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               incoming().userId == userId &&
+                               incoming().keys().hasAll([
+                                 'userId', 'displayName', 'photoUrl',
+                                 'totalCoinsEarned', 'coinBalance', 'bestLevel', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'userId', 'displayName', 'photoUrl',
+                                 'totalCoinsEarned', 'coinBalance', 'bestLevel', 'updatedAt'
+                               ]) &&
+                               isValidLeaderboardEntry(incoming()) && (
+                                 isAdmin() ||
+                                 (isOwner(userId) &&
+                                   exists(/databases/$(database)/documents/users/$(userId)) &&
+                                   get(/databases/$(database)/documents/users/$(userId)).data.accountStatus == 'ACTIVE' &&
+                                   incoming().totalCoinsEarned == get(/databases/$(database)/documents/users/$(userId)).data.totalCoinsEarned &&
+                                   incoming().coinBalance == get(/databases/$(database)/documents/users/$(userId)).data.coinBalance &&
+                                   incoming().bestLevel == get(/databases/$(database)/documents/users/$(userId)).data.bestLevel
+                                 )
+                               );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- Collection: /announcements/{announcementId} ---
+    // Admin-published news/announcements. User queries MUST filter where('published', '==', true).
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId) && (isAdmin() || existing().published == true);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.published == true);
+
+      allow create: if isSignedIn() &&
+                       isValidId(announcementId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll([
+                         'title', 'summary', 'body', 'published', 'authorName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'summary', 'body', 'published', 'authorName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAnnouncement(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(announcementId) &&
+                       isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly([
+                         'title', 'summary', 'body', 'published', 'authorName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAnnouncement(incoming());
+
+      allow delete: if isValidId(announcementId) && isAdmin();
     }
 
     // --- Collection: /admins/{adminUid} ---
