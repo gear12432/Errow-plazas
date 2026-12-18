@@ -38,6 +38,7 @@ import com.example.game.ErrowGameUiState
 import com.example.game.ErrowGameViewModel
 import com.example.game.GameScreen
 import com.example.game.GameStatus
+import com.example.ui.dialogs.AppUpdateDialog
 import com.example.ui.dialogs.GameOverDialog
 import com.example.ui.dialogs.LevelCompletedDialog
 import com.example.ui.dialogs.SettingsThemeDialog
@@ -45,10 +46,13 @@ import com.example.ui.screens.AddBankScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BlockedAccountScreen
 import com.example.ui.screens.CoinWalletScreen
+import com.example.ui.screens.DailyRewardScreen
 import com.example.ui.screens.DeviceAlreadyRegisteredScreen
 import com.example.ui.screens.DeviceCheckingScreen
 import com.example.ui.screens.GamePlayScreen
 import com.example.ui.screens.ReferEarnScreen
+import com.example.ui.screens.ScratchCardScreen
+import com.example.ui.screens.SpinWheelScreen
 import com.example.ui.screens.StartScreen
 import com.example.ui.screens.SupportChatScreen
 import com.example.ui.screens.WithdrawalHistoryScreen
@@ -192,6 +196,9 @@ private fun ErrowPlazaApp(
                         onOpenWallet = viewModel::onOpenWallet,
                         onOpenReferral = viewModel::onOpenReferral,
                         onOpenSupportChat = viewModel::onOpenSupportChat,
+                        onOpenSpinWheel = viewModel::onOpenSpinWheel,
+                        onOpenScratchCard = viewModel::onOpenScratchCard,
+                        onOpenDailyReward = viewModel::onOpenDailyReward,
                         onReopenPendingReward = viewModel::onReopenPendingReward,
                         onToggleSound = viewModel::onToggleSound,
                         onSignOut = onSignOut
@@ -286,6 +293,43 @@ private fun ErrowPlazaApp(
                         onApplyReferralCode = viewModel::onApplyReferralCode,
                         onBack = viewModel::onCloseReferral
                     )
+
+                    GameScreen.SPIN_WHEEL -> SpinWheelScreen(
+                        coinBalance = uiState.coins,
+                        remainingSpinsToday = uiState.remainingSpinsToday,
+                        isClaiming = uiState.isClaimingBonus,
+                        feedbackMessage = uiState.bonusFeedback,
+                        feedbackIsError = uiState.bonusFeedbackIsError,
+                        adMobConfig = uiState.adMobConfig,
+                        onClaimSpinWin = viewModel::onClaimSpinWin,
+                        onOpenWallet = viewModel::onOpenWallet,
+                        onBack = viewModel::onCloseBonusScreen
+                    )
+
+                    GameScreen.SCRATCH_CARD -> ScratchCardScreen(
+                        coinBalance = uiState.coins,
+                        remainingScratchesToday = uiState.remainingScratchesToday,
+                        isClaiming = uiState.isClaimingBonus,
+                        feedbackMessage = uiState.bonusFeedback,
+                        feedbackIsError = uiState.bonusFeedbackIsError,
+                        adMobConfig = uiState.adMobConfig,
+                        onClaimScratchWin = viewModel::onClaimScratchWin,
+                        onOpenWallet = viewModel::onOpenWallet,
+                        onBack = viewModel::onCloseBonusScreen
+                    )
+
+                    GameScreen.DAILY_REWARD -> DailyRewardScreen(
+                        coinBalance = uiState.coins,
+                        dailyStreakCount = uiState.dailyStreakCount,
+                        isClaimedToday = uiState.isDailyRewardClaimedToday,
+                        isClaiming = uiState.isClaimingBonus,
+                        feedbackMessage = uiState.bonusFeedback,
+                        feedbackIsError = uiState.bonusFeedbackIsError,
+                        adMobConfig = uiState.adMobConfig,
+                        onClaimDailyReward = viewModel::onClaimDailyReward,
+                        onOpenWallet = viewModel::onOpenWallet,
+                        onBack = viewModel::onCloseBonusScreen
+                    )
                 }
             }
 
@@ -320,6 +364,15 @@ private fun ErrowPlazaApp(
                     onToggleSound = viewModel::onToggleSound,
                     onSelectTheme = viewModel::onSelectTheme,
                     onDismiss = viewModel::onDismissThemeDialog
+                )
+            }
+
+            if (uiState.appSettings.safeLatestVersionCode > BuildConfig.VERSION_CODE) {
+                AppUpdateDialog(
+                    appName = uiState.appSettings.appName.ifBlank { "GK Errow plaza" },
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    latestVersionCode = uiState.appSettings.safeLatestVersionCode,
+                    apkDownloadUrl = uiState.appSettings.apkDownloadUrl
                 )
             }
         }

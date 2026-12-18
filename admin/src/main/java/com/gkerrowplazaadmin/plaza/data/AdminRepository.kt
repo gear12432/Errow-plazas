@@ -382,6 +382,8 @@ class AdminRepository(
             val maxRs = settings.maxWithdrawalRupees.coerceIn(minRs, 1000000L)
             val refBonusCoins = settings.referralBonusCoins.coerceIn(1L, 100000L)
             val cleanShareUrl = settings.referralShareUrl.trim().take(400)
+            val latestVerCode = settings.latestVersionCode.coerceIn(1L, 100000L)
+            val cleanApkUrl = settings.apkDownloadUrl.trim().take(500)
 
             val payload = mapOf(
                 "appName" to cleanName,
@@ -392,6 +394,8 @@ class AdminRepository(
                 "maxWithdrawalRupees" to maxRs,
                 "referralBonusCoins" to refBonusCoins,
                 "referralShareUrl" to cleanShareUrl,
+                "latestVersionCode" to latestVerCode,
+                "apkDownloadUrl" to cleanApkUrl,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("app_config").document("settings").set(payload).await()

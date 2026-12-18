@@ -139,6 +139,12 @@ class ErrowGameViewModel(
                                     referredByCode = doc.referredByCode.ifBlank { state.referredByCode },
                                     referralCount = maxOf(state.referralCount, doc.referralCount.toInt()),
                                     referralEarningsCoins = maxOf(state.referralEarningsCoins, doc.referralEarningsCoins.toInt()),
+                                    lastDailyClaimDay = doc.lastDailyClaimDay,
+                                    dailyStreakCount = doc.dailyStreakCount.toInt().coerceAtLeast(0),
+                                    spinDayKey = doc.spinDayKey,
+                                    spinsUsedToday = doc.spinsUsedToday.toInt().coerceAtLeast(0),
+                                    scratchDayKey = doc.scratchDayKey,
+                                    scratchesUsedToday = doc.scratchesUsedToday.toInt().coerceAtLeast(0),
                                     totalWithdrawnRupees = doc.totalWithdrawnRupees.toInt(),
                                     bestLevel = maxOf(state.bestLevel, doc.bestLevel.toInt().coerceAtLeast(1)),
                                     freeHints = doc.freeHints.toInt().coerceAtLeast(0),
@@ -589,6 +595,184 @@ class ErrowGameViewModel(
                             isApplyingReferral = false,
                             referralFeedback = err.message ?: "Could not apply referral code.",
                             referralFeedbackIsError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onOpenSpinWheel() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            val returnTarget = if (state.screen !in setOf(GameScreen.SPIN_WHEEL, GameScreen.SCRATCH_CARD, GameScreen.DAILY_REWARD)) {
+                state.screen
+            } else {
+                state.previousScreenBeforeBonus
+            }
+            state.copy(
+                previousScreenBeforeBonus = returnTarget,
+                screen = GameScreen.SPIN_WHEEL,
+                showThemeDialog = false,
+                lastBonusCoinsWon = null,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+    }
+
+    fun onOpenScratchCard() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            val returnTarget = if (state.screen !in setOf(GameScreen.SPIN_WHEEL, GameScreen.SCRATCH_CARD, GameScreen.DAILY_REWARD)) {
+                state.screen
+            } else {
+                state.previousScreenBeforeBonus
+            }
+            state.copy(
+                previousScreenBeforeBonus = returnTarget,
+                screen = GameScreen.SCRATCH_CARD,
+                showThemeDialog = false,
+                lastBonusCoinsWon = null,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+    }
+
+    fun onOpenDailyReward() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            val returnTarget = if (state.screen !in setOf(GameScreen.SPIN_WHEEL, GameScreen.SCRATCH_CARD, GameScreen.DAILY_REWARD)) {
+                state.screen
+            } else {
+                state.previousScreenBeforeBonus
+            }
+            state.copy(
+                previousScreenBeforeBonus = returnTarget,
+                screen = GameScreen.DAILY_REWARD,
+                showThemeDialog = false,
+                lastBonusCoinsWon = null,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+    }
+
+    fun onCloseBonusScreen() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                screen = state.previousScreenBeforeBonus,
+                lastBonusCoinsWon = null,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+    }
+
+    fun onClaimSpinWin(rewardCoins: Int) {
+        if (_uiState.value.isClaimingBonus) return
+        _uiState.update {
+            it.copy(
+                isClaimingBonus = true,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+        viewModelScope.launch {
+            firestoreRepo.claimSpinReward(rewardCoins).fold(
+                onSuccess = { coinsWon ->
+                    soundManager.playCoinCredit()
+                    _uiState.update {
+                        it.copy(
+                            isClaimingBonus = false,
+                            lastBonusCoinsWon = coinsWon,
+                            bonusFeedback = "Awesome! +$coinsWon Coins added to your wallet!",
+                            bonusFeedbackIsError = false
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    soundManager.playBlocked()
+                    _uiState.update {
+                        it.copy(
+                            isClaimingBonus = false,
+                            bonusFeedback = err.message ?: "Could not claim spin reward.",
+                            bonusFeedbackIsError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onClaimScratchWin(rewardCoins: Int) {
+        if (_uiState.value.isClaimingBonus) return
+        _uiState.update {
+            it.copy(
+                isClaimingBonus = true,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+        viewModelScope.launch {
+            firestoreRepo.claimScratchReward(rewardCoins).fold(
+                onSuccess = { coinsWon ->
+                    soundManager.playCoinCredit()
+                    _uiState.update {
+                        it.copy(
+                            isClaimingBonus = false,
+                            lastBonusCoinsWon = coinsWon,
+                            bonusFeedback = "Lucky Scratch! +$coinsWon Coins added to your wallet!",
+                            bonusFeedbackIsError = false
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    soundManager.playBlocked()
+                    _uiState.update {
+                        it.copy(
+                            isClaimingBonus = false,
+                            bonusFeedback = err.message ?: "Could not claim scratch reward.",
+                            bonusFeedbackIsError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onClaimDailyReward() {
+        if (_uiState.value.isClaimingBonus) return
+        soundManager.playClick()
+        _uiState.update {
+            it.copy(
+                isClaimingBonus = true,
+                bonusFeedback = null,
+                bonusFeedbackIsError = false
+            )
+        }
+        viewModelScope.launch {
+            firestoreRepo.claimDailyBonus().fold(
+                onSuccess = { (coinsWon, dayNum) ->
+                    soundManager.playCoinCredit()
+                    _uiState.update {
+                        it.copy(
+                            isClaimingBonus = false,
+                            lastBonusCoinsWon = coinsWon,
+                            bonusFeedback = "Day $dayNum Check-In Complete! +$coinsWon Coins credited!",
+                            bonusFeedbackIsError = false
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    soundManager.playBlocked()
+                    _uiState.update {
+                        it.copy(
+                            isClaimingBonus = false,
+                            bonusFeedback = err.message ?: "Could not claim daily bonus.",
+                            bonusFeedbackIsError = true
                         )
                     }
                 }

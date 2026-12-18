@@ -31,6 +31,12 @@ data class UserAccountDoc(
     val referredByCode: String = "",
     val referralCount: Long = 0L,
     val referralEarningsCoins: Long = 0L,
+    val lastDailyClaimDay: String = "",
+    val dailyStreakCount: Long = 0L,
+    val spinDayKey: String = "",
+    val spinsUsedToday: Long = 0L,
+    val scratchDayKey: String = "",
+    val scratchesUsedToday: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -94,12 +100,15 @@ data class AppSettingsDoc(
     val maxWithdrawalRupees: Long = DEFAULT_MAX_WITHDRAWAL,
     val referralBonusCoins: Long = DEFAULT_REFERRAL_BONUS_COINS,
     val referralShareUrl: String = "",
+    val latestVersionCode: Long = DEFAULT_VERSION_CODE,
+    val apkDownloadUrl: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val safeCoinsPerRupee: Int get() = coinsPerRupee.coerceIn(1L, 100000L).toInt()
     val safeMinWithdrawal: Int get() = minWithdrawalRupees.coerceIn(1L, 100000L).toInt()
     val safeMaxWithdrawal: Int get() = maxWithdrawalRupees.coerceIn(minWithdrawalRupees.coerceAtLeast(1L), 1000000L).toInt()
     val safeReferralBonusCoins: Int get() = referralBonusCoins.coerceIn(1L, 100000L).toInt()
+    val safeLatestVersionCode: Int get() = latestVersionCode.coerceIn(1L, 100000L).toInt()
 
     companion object {
         const val DEFAULT_APP_NAME = "GK Errow plaza"
@@ -111,6 +120,7 @@ data class AppSettingsDoc(
         const val DEFAULT_MIN_WITHDRAWAL = 10L
         const val DEFAULT_MAX_WITHDRAWAL = 100L
         const val DEFAULT_REFERRAL_BONUS_COINS = 200L
+        const val DEFAULT_VERSION_CODE = 1L
     }
 }
 

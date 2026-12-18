@@ -121,6 +121,8 @@ data class AdminAppSettings(
     val maxWithdrawalRupees: Long = DEFAULT_MAX_WITHDRAWAL_RS,
     val referralBonusCoins: Long = DEFAULT_REFERRAL_BONUS_COINS,
     val referralShareUrl: String = "",
+    val latestVersionCode: Long = DEFAULT_VERSION_CODE,
+    val apkDownloadUrl: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     companion object {
@@ -130,6 +132,7 @@ data class AdminAppSettings(
         const val DEFAULT_MIN_WITHDRAWAL_RS = 10L
         const val DEFAULT_MAX_WITHDRAWAL_RS = 100L
         const val DEFAULT_REFERRAL_BONUS_COINS = 200L
+        const val DEFAULT_VERSION_CODE = 1L
 
         val LOGO_PRESETS = listOf(
             "DEFAULT" to "Original Arrow Icon",

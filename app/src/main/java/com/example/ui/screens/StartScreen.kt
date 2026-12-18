@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,27 +33,37 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Redeem
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import com.example.ads.NativeAdBannerCard
-import com.google.android.gms.ads.nativead.NativeAd
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -61,18 +72,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.graphics.BitmapFactory
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Diamond
-import androidx.compose.material.icons.rounded.WorkspacePremium
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import com.example.ads.NativeAdBannerCard
+import com.google.android.gms.ads.nativead.NativeAd
 import com.example.R
 import com.example.data.GamePreferencesRepository
 import com.example.firebase.AppSettingsDoc
@@ -96,6 +101,9 @@ fun StartScreen(
     onOpenWallet: () -> Unit,
     onOpenReferral: () -> Unit,
     onOpenSupportChat: () -> Unit,
+    onOpenSpinWheel: () -> Unit,
+    onOpenScratchCard: () -> Unit,
+    onOpenDailyReward: () -> Unit,
     onReopenPendingReward: () -> Unit,
     onToggleSound: () -> Unit,
     onSignOut: () -> Unit,
@@ -123,12 +131,17 @@ fun StartScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 14.dp)
                 .widthIn(max = 540.dp)
-                .align(Alignment.TopCenter),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .align(Alignment.TopCenter)
         ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             // Top bar: Interactive Coin Wallet pill & Sound toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -469,7 +482,103 @@ fun StartScreen(
                 adsEnabled = uiState.adMobConfig.adsEnabled
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // Bottom Single-Line 3-Button Bar: Spin, Scratch Card, Daily Reward
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surfaceCard.copy(alpha = 0.96f))
+                    .border(1.dp, palette.pillBorder)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .testTag("start_bottom_reward_bar"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomRewardActionButton(
+                    icon = Icons.Rounded.Casino,
+                    label = "Spin",
+                    accentColor = Color(0xFF0E74E7),
+                    badgeDot = uiState.remainingSpinsToday > 0,
+                    testTag = "start_spin_button",
+                    onClick = onOpenSpinWheel,
+                    modifier = Modifier.weight(1f)
+                )
+                BottomRewardActionButton(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "Scratch Card",
+                    accentColor = Color(0xFFD97706),
+                    badgeDot = uiState.remainingScratchesToday > 0,
+                    testTag = "start_scratch_button",
+                    onClick = onOpenScratchCard,
+                    modifier = Modifier.weight(1f)
+                )
+                BottomRewardActionButton(
+                    icon = Icons.Rounded.Redeem,
+                    label = "Daily Reward",
+                    accentColor = Color(0xFF16A34A),
+                    badgeDot = !uiState.isDailyRewardClaimedToday,
+                    testTag = "start_daily_reward_button",
+                    onClick = onOpenDailyReward,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomRewardActionButton(
+    icon: ImageVector,
+    label: String,
+    accentColor: Color,
+    badgeDot: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalPlazaPalette.current
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(accentColor.copy(alpha = 0.12f))
+            .border(1.2.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .testTag(testTag)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = palette.onBackground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (badgeDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
         }
     }
 }

@@ -112,7 +112,10 @@ enum class GameScreen {
     ADD_BANK,
     HISTORY,
     SUPPORT_CHAT,
-    REFER_EARN
+    REFER_EARN,
+    SPIN_WHEEL,
+    SCRATCH_CARD,
+    DAILY_REWARD
 }
 
 enum class GameStatus {
@@ -128,6 +131,7 @@ data class ErrowGameUiState(
     val previousScreenBeforeWallet: GameScreen = GameScreen.START,
     val previousScreenBeforeChat: GameScreen = GameScreen.START,
     val previousScreenBeforeReferral: GameScreen = GameScreen.START,
+    val previousScreenBeforeBonus: GameScreen = GameScreen.START,
     val isCheckingDeviceGuard: Boolean = true,
     val deviceLimitBlockedMessage: String? = null,
     val userEmail: String = "",
@@ -137,6 +141,16 @@ data class ErrowGameUiState(
     val referredByCode: String = "",
     val referralCount: Int = 0,
     val referralEarningsCoins: Int = 0,
+    val lastDailyClaimDay: String = "",
+    val dailyStreakCount: Int = 0,
+    val spinDayKey: String = "",
+    val spinsUsedToday: Int = 0,
+    val scratchDayKey: String = "",
+    val scratchesUsedToday: Int = 0,
+    val isClaimingBonus: Boolean = false,
+    val lastBonusCoinsWon: Int? = null,
+    val bonusFeedback: String? = null,
+    val bonusFeedbackIsError: Boolean = false,
     val referredFriends: List<com.example.firebase.ReferralClaimDoc> = emptyList(),
     val isApplyingReferral: Boolean = false,
     val referralFeedback: String? = null,
@@ -192,4 +206,10 @@ data class ErrowGameUiState(
     val bannerNotice: String? = null
 ) {
     val coins: Int get() = wallet.totalCoinBalance
+    val todayUtcKey: String get() = com.example.firebase.FirestoreGameRepository.utcDayKey()
+    val effectiveSpinsUsedToday: Int get() = if (spinDayKey == todayUtcKey) spinsUsedToday else 0
+    val remainingSpinsToday: Int get() = (3 - effectiveSpinsUsedToday).coerceAtLeast(0)
+    val effectiveScratchesUsedToday: Int get() = if (scratchDayKey == todayUtcKey) scratchesUsedToday else 0
+    val remainingScratchesToday: Int get() = (3 - effectiveScratchesUsedToday).coerceAtLeast(0)
+    val isDailyRewardClaimedToday: Boolean get() = lastDailyClaimDay == todayUtcKey
 }

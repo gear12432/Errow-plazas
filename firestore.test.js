@@ -682,5 +682,107 @@ test("Admin custom referralBonusCoins & referralShareUrl apply live, and 30+ day
   await assertSucceeds(aliceDb.collection("withdrawals").doc("wd_old_success").delete());
 });
 
+test("Admin updates latestVersionCode & apkDownloadUrl while user claims Spin, Scratch & Daily Reward", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validNewUser(ALICE_UID)));
+
+  // Non-admin user cannot update app_config/settings version/APK URL
+  const versionSettings = {
+    appName: "GK Errow plaza",
+    appLogoPreset: "DEFAULT",
+    appLogoUrl: "",
+    coinsPerRupee: 1000,
+    minWithdrawalRupees: 10,
+    maxWithdrawalRupees: 100,
+    referralBonusCoins: 200,
+    referralShareUrl: "https://example.com/share",
+    latestVersionCode: 2,
+    apkDownloadUrl: "https://example.com/gkerrow-v2.apk",
+    updatedAt: now,
+  };
+  await assertFails(aliceDb.collection("app_config").doc("settings").set(versionSettings));
+
+  // Admin updates latestVersionCode to 2 and sets apkDownloadUrl
+  await assertSucceeds(adminDb.collection("app_config").doc("settings").set(versionSettings));
+  const settingsSnap = await assertSucceeds(aliceDb.collection("app_config").doc("settings").get());
+  if (settingsSnap.data().latestVersionCode !== 2) {
+    throw new Error("Expected latestVersionCode == 2");
+  }
+
+  // Invalid latestVersionCode (0) fails rules validation
+  await assertFails(
+    adminDb.collection("app_config").doc("settings").set({
+      ...versionSettings,
+      latestVersionCode: 0,
+    })
+  );
+
+  // User claims Spin, Scratch Card & Daily Reward updates and writes matching transaction types
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coinBalance: 145,
+      totalCoinsEarned: 145,
+      spinDayKey: "2026-12-18",
+      spinsUsedToday: 1,
+      scratchDayKey: "2026-12-18",
+      scratchesUsedToday: 1,
+      lastDailyClaimDay: "2026-12-18",
+      dailyStreakCount: 1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("txn_spin_1").set({
+      userId: ALICE_UID,
+      transactionType: "SPIN_REWARD",
+      title: "Spin Wheel Win",
+      levelNumber: 0,
+      coinAmount: 50,
+      status: "COMPLETED",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("txn_scratch_1").set({
+      userId: ALICE_UID,
+      transactionType: "SCRATCH_REWARD",
+      title: "Scratch Card Win",
+      levelNumber: 0,
+      coinAmount: 70,
+      status: "COMPLETED",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("txn_daily_1").set({
+      userId: ALICE_UID,
+      transactionType: "DAILY_REWARD",
+      title: "Daily Check-In Bonus (Day 1)",
+      levelNumber: 0,
+      coinAmount: 25,
+      status: "COMPLETED",
+      createdAt: now,
+    })
+  );
+
+  // Reject invalid transactionType not in allowlist
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("txn_fake").set({
+      userId: ALICE_UID,
+      transactionType: "FREE_HACK",
+      title: "Invalid",
+      levelNumber: 0,
+      coinAmount: 1000,
+      status: "COMPLETED",
+      createdAt: now,
+    })
+  );
+});
+
+
 
 

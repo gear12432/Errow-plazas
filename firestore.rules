@@ -93,6 +93,12 @@ service cloud.firestore {
              (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 32)) &&
              (!('referralCount' in data) || (data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 1000000)) &&
              (!('referralEarningsCoins' in data) || (data.referralEarningsCoins is int && data.referralEarningsCoins >= 0 && data.referralEarningsCoins <= 100000000)) &&
+             (!('lastDailyClaimDay' in data) || (data.lastDailyClaimDay is string && data.lastDailyClaimDay.size() <= 20)) &&
+             (!('dailyStreakCount' in data) || (data.dailyStreakCount is int && data.dailyStreakCount >= 0 && data.dailyStreakCount <= 10000)) &&
+             (!('spinDayKey' in data) || (data.spinDayKey is string && data.spinDayKey.size() <= 20)) &&
+             (!('spinsUsedToday' in data) || (data.spinsUsedToday is int && data.spinsUsedToday >= 0 && data.spinsUsedToday <= 100)) &&
+             (!('scratchDayKey' in data) || (data.scratchDayKey is string && data.scratchDayKey.size() <= 20)) &&
+             (!('scratchesUsedToday' in data) || (data.scratchesUsedToday is int && data.scratchesUsedToday >= 0 && data.scratchesUsedToday <= 100)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -165,7 +171,10 @@ service cloud.firestore {
                'WITHDRAWAL_REFUND',
                'ADMIN_CREDIT',
                'ADMIN_DEBIT',
-               'REFERRAL_BONUS'
+               'REFERRAL_BONUS',
+               'SPIN_REWARD',
+               'SCRATCH_REWARD',
+               'DAILY_REWARD'
              ] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              data.levelNumber is int && data.levelNumber >= 0 && data.levelNumber <= 100000 &&
@@ -233,6 +242,8 @@ service cloud.firestore {
              data.maxWithdrawalRupees is int && data.maxWithdrawalRupees >= data.minWithdrawalRupees && data.maxWithdrawalRupees <= 1000000 &&
              (!('referralBonusCoins' in data) || (data.referralBonusCoins is int && data.referralBonusCoins >= 1 && data.referralBonusCoins <= 100000)) &&
              (!('referralShareUrl' in data) || (data.referralShareUrl is string && data.referralShareUrl.size() <= 400)) &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000)) &&
+             (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 500)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -298,6 +309,9 @@ service cloud.firestore {
                              'displayName', 'email', 'deviceId',
                              'referralCode', 'referredBy', 'referredByCode',
                              'referralCount', 'referralEarningsCoins',
+                             'lastDailyClaimDay', 'dailyStreakCount',
+                             'spinDayKey', 'spinsUsedToday',
+                             'scratchDayKey', 'scratchesUsedToday',
                              'coinBalance', 'totalCoinsEarned', 'totalCoinsSpent',
                              'currentLevel', 'bestLevel', 'freeHints', 'bestCombo',
                              'completedLevelIds', 'claimedLevelIds', 'pendingRewardLevel',
@@ -329,7 +343,9 @@ service cloud.firestore {
                            isAdmin() ||
                            (isOwner(userId) &&
                              incoming().transactionType in [
-                               'LEVEL_REWARD', 'HINT_SPEND', 'CONTINUE_SPEND', 'WITHDRAWAL_DEBIT', 'REFERRAL_BONUS'
+                               'LEVEL_REWARD', 'HINT_SPEND', 'CONTINUE_SPEND',
+                               'WITHDRAWAL_DEBIT', 'REFERRAL_BONUS',
+                               'SPIN_REWARD', 'SCRATCH_REWARD', 'DAILY_REWARD'
                              ]
                            )
                          );
@@ -465,7 +481,8 @@ service cloud.firestore {
                                    incoming().keys().hasOnly([
                                      'appName', 'appLogoPreset', 'appLogoUrl',
                                      'coinsPerRupee', 'minWithdrawalRupees', 'maxWithdrawalRupees',
-                                     'referralBonusCoins', 'referralShareUrl', 'updatedAt'
+                                     'referralBonusCoins', 'referralShareUrl',
+                                     'latestVersionCode', 'apkDownloadUrl', 'updatedAt'
                                    ]) &&
                                    isValidAppSettings(incoming())
                                  )

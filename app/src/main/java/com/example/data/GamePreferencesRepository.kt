@@ -28,7 +28,10 @@ enum class WalletTransactionType(val code: String) {
     WITHDRAWAL_REFUND("WITHDRAWAL_REFUND"),
     ADMIN_CREDIT("ADMIN_CREDIT"),
     ADMIN_DEBIT("ADMIN_DEBIT"),
-    REFERRAL_BONUS("REFERRAL_BONUS");
+    REFERRAL_BONUS("REFERRAL_BONUS"),
+    SPIN_REWARD("SPIN_REWARD"),
+    SCRATCH_REWARD("SCRATCH_REWARD"),
+    DAILY_REWARD("DAILY_REWARD");
 
     companion object {
         fun fromCode(code: String?): WalletTransactionType =

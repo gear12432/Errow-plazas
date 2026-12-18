@@ -26,6 +26,12 @@
         "referredByCode": { "type": "string" },
         "referralCount": { "type": "integer" },
         "referralEarningsCoins": { "type": "integer" },
+        "lastDailyClaimDay": { "type": "string" },
+        "dailyStreakCount": { "type": "integer" },
+        "spinDayKey": { "type": "string" },
+        "spinsUsedToday": { "type": "integer" },
+        "scratchDayKey": { "type": "string" },
+        "scratchesUsedToday": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -140,7 +146,7 @@
           "enum": [
             "LEVEL_REWARD", "HINT_SPEND", "CONTINUE_SPEND",
             "WITHDRAWAL_DEBIT", "WITHDRAWAL_REFUND", "ADMIN_CREDIT", "ADMIN_DEBIT",
-            "REFERRAL_BONUS"
+            "REFERRAL_BONUS", "SPIN_REWARD", "SCRATCH_REWARD", "DAILY_REWARD"
           ]
         },
         "title": { "type": "string" },
@@ -213,6 +219,8 @@
         "maxWithdrawalRupees": { "type": "integer" },
         "referralBonusCoins": { "type": "integer" },
         "referralShareUrl": { "type": "string" },
+        "latestVersionCode": { "type": "integer" },
+        "apkDownloadUrl": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

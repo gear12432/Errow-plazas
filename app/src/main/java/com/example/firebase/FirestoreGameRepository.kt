@@ -25,6 +25,10 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 sealed class DeviceInitResult {
@@ -1317,6 +1321,188 @@ class FirestoreGameRepository(
         }
     }
 
+    suspend fun claimSpinReward(rewardCoins: Int): Result<Int> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            require(rewardCoins in 1..500) { "Invalid spin reward amount" }
+            val dayKey = utcDayKey()
+            val userRef = db.collection("users").document(uid)
+            docPath = userRef.path
+
+            val credited = db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                val user = userSnap.toObject(UserAccountDoc::class.java)
+                    ?: throw IllegalStateException("User profile not found.")
+                if (user.accountStatus != "ACTIVE") {
+                    throw IllegalStateException("Your account is currently blocked.")
+                }
+                val usedToday = if (user.spinDayKey == dayKey) user.spinsUsedToday.coerceAtLeast(0L) else 0L
+                if (usedToday >= MAX_SPINS_PER_DAY) {
+                    throw IllegalStateException("All $MAX_SPINS_PER_DAY daily spins used! Come back tomorrow.")
+                }
+                val nextCount = usedToday + 1L
+                val newBalance = (user.coinBalance + rewardCoins.toLong()).coerceAtLeast(0L)
+                val newEarned = (user.totalCoinsEarned + rewardCoins.toLong()).coerceAtLeast(0L)
+                val txnId = "txn_spin_${dayKey}_${nextCount}"
+                val txnRef = userRef.collection("transactions").document(txnId)
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsEarned" to newEarned,
+                        "spinDayKey" to dayKey,
+                        "spinsUsedToday" to nextCount,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to "SPIN_REWARD",
+                        "title" to "Spin Wheel Win (+$rewardCoins Coins)".take(120),
+                        "levelNumber" to 0L,
+                        "coinAmount" to rewardCoins.toLong(),
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                rewardCoins
+            }.await()
+
+            Result.success(credited)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimScratchReward(rewardCoins: Int): Result<Int> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            require(rewardCoins in 1..500) { "Invalid scratch reward amount" }
+            val dayKey = utcDayKey()
+            val userRef = db.collection("users").document(uid)
+            docPath = userRef.path
+
+            val credited = db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                val user = userSnap.toObject(UserAccountDoc::class.java)
+                    ?: throw IllegalStateException("User profile not found.")
+                if (user.accountStatus != "ACTIVE") {
+                    throw IllegalStateException("Your account is currently blocked.")
+                }
+                val usedToday = if (user.scratchDayKey == dayKey) user.scratchesUsedToday.coerceAtLeast(0L) else 0L
+                if (usedToday >= MAX_SCRATCHES_PER_DAY) {
+                    throw IllegalStateException("All $MAX_SCRATCHES_PER_DAY daily scratch cards used! Come back tomorrow.")
+                }
+                val nextCount = usedToday + 1L
+                val newBalance = (user.coinBalance + rewardCoins.toLong()).coerceAtLeast(0L)
+                val newEarned = (user.totalCoinsEarned + rewardCoins.toLong()).coerceAtLeast(0L)
+                val txnId = "txn_scratch_${dayKey}_${nextCount}"
+                val txnRef = userRef.collection("transactions").document(txnId)
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsEarned" to newEarned,
+                        "scratchDayKey" to dayKey,
+                        "scratchesUsedToday" to nextCount,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to "SCRATCH_REWARD",
+                        "title" to "Scratch Card Win (+$rewardCoins Coins)".take(120),
+                        "levelNumber" to 0L,
+                        "coinAmount" to rewardCoins.toLong(),
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                rewardCoins
+            }.await()
+
+            Result.success(credited)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimDailyBonus(): Result<Pair<Int, Int>> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            val dayKey = utcDayKey()
+            val userRef = db.collection("users").document(uid)
+            docPath = userRef.path
+
+            val result = db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                val user = userSnap.toObject(UserAccountDoc::class.java)
+                    ?: throw IllegalStateException("User profile not found.")
+                if (user.accountStatus != "ACTIVE") {
+                    throw IllegalStateException("Your account is currently blocked.")
+                }
+                if (user.lastDailyClaimDay == dayKey) {
+                    throw IllegalStateException("Today's daily reward has already been claimed!")
+                }
+                val nextStreak = (user.dailyStreakCount.toInt().coerceAtLeast(0) % DAILY_STREAK_REWARDS.size) + 1
+                val rewardCoins = DAILY_STREAK_REWARDS[nextStreak - 1]
+                val newBalance = (user.coinBalance + rewardCoins.toLong()).coerceAtLeast(0L)
+                val newEarned = (user.totalCoinsEarned + rewardCoins.toLong()).coerceAtLeast(0L)
+                val txnId = "txn_daily_$dayKey"
+                val txnRef = userRef.collection("transactions").document(txnId)
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coinBalance" to newBalance,
+                        "totalCoinsEarned" to newEarned,
+                        "lastDailyClaimDay" to dayKey,
+                        "dailyStreakCount" to nextStreak.toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    txnRef,
+                    mapOf(
+                        "userId" to uid,
+                        "transactionType" to "DAILY_REWARD",
+                        "title" to "Daily Check-In Day $nextStreak (+$rewardCoins Coins)".take(120),
+                        "levelNumber" to 0L,
+                        "coinAmount" to rewardCoins.toLong(),
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                rewardCoins to nextStreak
+            }.await()
+
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun generateReferralCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = java.security.SecureRandom()
@@ -1332,5 +1518,15 @@ class FirestoreGameRepository(
         const val MAX_WITHDRAW_RS = 100
         const val REFERRAL_BONUS_COINS = 200L
         const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+        const val MAX_SPINS_PER_DAY = 3L
+        const val MAX_SCRATCHES_PER_DAY = 3L
+        val DAILY_STREAK_REWARDS = listOf(25, 40, 60, 80, 100, 130, 200)
+
+        fun utcDayKey(nowMs: Long = System.currentTimeMillis()): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            return sdf.format(Date(nowMs))
+        }
     }
 }
