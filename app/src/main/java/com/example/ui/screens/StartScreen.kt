@@ -800,19 +800,19 @@ private fun PastelRewardCard(
 ) {
     Box(
         modifier = modifier
-            .height(92.dp)
+            .height(94.dp)
             .shadow(4.dp, RoundedCornerShape(16.dp), spotColor = borderColor.copy(alpha = 0.45f))
             .clip(RoundedCornerShape(16.dp))
             .background(Brush.verticalGradient(bgColors))
             .border(1.2.dp, borderColor, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
-            .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         if (countBadge != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 5.dp)
                     .size(16.dp)
                     .clip(CircleShape)
                     .background(badgeColor),
@@ -827,7 +827,9 @@ private fun PastelRewardCard(
             }
         }
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -882,10 +884,10 @@ private fun CircularAppLogoEmblem(
 
     Box(
         modifier = Modifier
-            .size(54.dp)
+            .size(50.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.25f))
-            .padding(3.dp)
+            .padding(2.5.dp)
             .clip(CircleShape)
             .background(Color.White)
             .border(1.5.dp, Color.White, CircleShape),
