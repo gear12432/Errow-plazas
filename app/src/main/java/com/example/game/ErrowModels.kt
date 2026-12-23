@@ -178,6 +178,7 @@ data class ErrowGameUiState(
     val withdrawals: List<com.example.firebase.WithdrawalRequestDoc> = emptyList(),
     val adMobConfig: com.example.firebase.AdMobConfigDoc = com.example.firebase.AdMobConfigDoc(),
     val appSettings: com.example.firebase.AppSettingsDoc = com.example.firebase.AppSettingsDoc(),
+    val rewardsConfig: com.example.firebase.RewardsConfigDoc = com.example.firebase.RewardsConfigDoc(),
     val publishedAppUpdate: com.example.firebase.PublishedAppUpdateDoc = com.example.firebase.PublishedAppUpdateDoc(),
     val bankAccounts: List<com.example.firebase.BankAccountDoc> = emptyList(),
     val selectedBankId: String? = null,
@@ -204,13 +205,13 @@ data class ErrowGameUiState(
     val difficulty: DifficultyTier = DifficultyTier.EASY,
     val shape: MazeShape = MazeShape.SQUARE,
     val currentLayer: Int = 1,
-    val totalLayers: Int = 2,
-    val rows: Int = 10,
-    val cols: Int = 10,
+    val totalLayers: Int = 1,
+    val rows: Int = 20,
+    val cols: Int = 20,
     val maskCells: List<GridCell> = emptyList(),
     val arrows: List<SnakeArrow> = emptyList(),
     val initialLayerArrows: List<SnakeArrow> = emptyList(),
-    val totalArrowsInLayer: Int = 30,
+    val totalArrowsInLayer: Int = 100,
     val totalArrowsInLevel: Int = 100,
     val clearedInLayer: Int = 0,
     val totalClearedInLevel: Int = 0,
@@ -244,9 +245,11 @@ data class ErrowGameUiState(
     val coins: Int get() = wallet.totalCoinBalance
     val todayUtcKey: String get() = com.example.firebase.FirestoreGameRepository.utcDayKey()
     val effectiveSpinsUsedToday: Int get() = if (spinDayKey == todayUtcKey) spinsUsedToday else 0
-    val remainingSpinsToday: Int get() = (3 - effectiveSpinsUsedToday).coerceAtLeast(0)
+    val remainingSpinsToday: Int
+        get() = if (!rewardsConfig.spinEnabled) 0 else (rewardsConfig.safeSpinDailyLimit - effectiveSpinsUsedToday).coerceAtLeast(0)
     val effectiveScratchesUsedToday: Int get() = if (scratchDayKey == todayUtcKey) scratchesUsedToday else 0
-    val remainingScratchesToday: Int get() = (3 - effectiveScratchesUsedToday).coerceAtLeast(0)
+    val remainingScratchesToday: Int
+        get() = if (!rewardsConfig.scratchEnabled) 0 else (rewardsConfig.safeScratchDailyLimit - effectiveScratchesUsedToday).coerceAtLeast(0)
     val isDailyRewardClaimedToday: Boolean get() = lastDailyClaimDay == todayUtcKey
     val unreadNotificationsCount: Int
         get() = notifications.count { !it.read } + (supportChat?.unreadByUser?.toInt()?.coerceAtLeast(0) ?: 0)

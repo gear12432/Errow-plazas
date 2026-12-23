@@ -45,7 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ads.FixedSizeAdMobBanner
 import com.example.firebase.AdMobConfigDoc
-import com.example.firebase.FirestoreGameRepository
+import com.example.firebase.RewardsConfigDoc
 import com.example.ui.components.CoinWalletHeaderPill
 import com.example.ui.theme.LocalPlazaPalette
 
@@ -53,6 +53,7 @@ import com.example.ui.theme.LocalPlazaPalette
 fun DailyRewardScreen(
     coinBalance: Int,
     dailyStreakCount: Int,
+    dailyRewards: List<Int>,
     isClaimedToday: Boolean,
     isClaiming: Boolean,
     feedbackMessage: String?,
@@ -61,12 +62,17 @@ fun DailyRewardScreen(
     onClaimDailyReward: () -> Unit,
     onOpenWallet: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isDailyEnabled: Boolean = true
 ) {
     BackHandler(enabled = !isClaiming) { onBack() }
 
     val palette = LocalPlazaPalette.current
-    val rewards = FirestoreGameRepository.DAILY_STREAK_REWARDS
+    val rewards = if (dailyRewards.size == RewardsConfigDoc.DAILY_REWARD_DAYS) {
+        dailyRewards
+    } else {
+        RewardsConfigDoc.DEFAULT_DAILY_REWARDS.map { it.toInt() }
+    }
     val completedDaysInCycle = if (isClaimedToday) {
         ((dailyStreakCount - 1).coerceAtLeast(0) % rewards.size) + 1
     } else {
@@ -169,10 +175,10 @@ fun DailyRewardScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (isClaimedToday) {
-                                "Today's bonus collected! Come back tomorrow."
-                            } else {
-                                "Claim Day $nextDayNumber bonus: +$nextDayRewardCoins Coins!"
+                            text = when {
+                                !isDailyEnabled -> "Daily rewards are temporarily paused by admin."
+                                isClaimedToday -> "Today's bonus collected! Come back tomorrow."
+                                else -> "Claim Day $nextDayNumber bonus: +$nextDayRewardCoins Coins!"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f)
@@ -289,10 +295,10 @@ fun DailyRewardScreen(
 
                 Button(
                     onClick = onClaimDailyReward,
-                    enabled = !isClaimedToday && !isClaiming,
+                    enabled = isDailyEnabled && !isClaimedToday && !isClaiming,
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isClaimedToday) Color(0xFF64748B) else Color(0xFF16A34A),
+                        containerColor = if (!isDailyEnabled || isClaimedToday) Color(0xFF64748B) else Color(0xFF16A34A),
                         contentColor = Color.White
                     ),
                     modifier = Modifier
@@ -308,6 +314,7 @@ fun DailyRewardScreen(
                     Text(
                         text = when {
                             isClaiming -> "Crediting Bonus..."
+                            !isDailyEnabled -> "Daily Rewards Paused by Admin"
                             isClaimedToday -> "Claimed Today ✓"
                             else -> "Claim +$nextDayRewardCoins Coins (Day $nextDayNumber)"
                         },

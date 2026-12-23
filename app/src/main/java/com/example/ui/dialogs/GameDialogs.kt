@@ -701,6 +701,7 @@ fun GameOverDialog(
     level: Int,
     currentLayer: Int,
     totalLayers: Int,
+    remainingArrows: Int = 0,
     arrowsCleared: Int,
     coins: Int,
     onRetry: () -> Unit,
@@ -766,7 +767,11 @@ fun GameOverDialog(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 GameOverMetric("Level", "$level", palette)
-                GameOverMetric("Layer", "$currentLayer/$totalLayers", palette)
+                if (totalLayers > 1) {
+                    GameOverMetric("Layer", "$currentLayer/$totalLayers", palette)
+                } else {
+                    GameOverMetric("Remaining", "$remainingArrows", palette)
+                }
                 GameOverMetric("Cleared", "$arrowsCleared", palette)
             }
 

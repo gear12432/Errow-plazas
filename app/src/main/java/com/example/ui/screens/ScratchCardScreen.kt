@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,27 +67,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ads.FixedSizeAdMobBanner
 import com.example.firebase.AdMobConfigDoc
+import com.example.firebase.RewardsConfigDoc
 import com.example.ui.components.AnimatedGoldenCoin
 import com.example.ui.components.CoinWalletHeaderPill
 import com.example.ui.theme.LocalPlazaPalette
-import kotlin.random.Random
+import java.util.UUID
 
-private val SCRATCH_PRIZES = listOf(15, 25, 35, 50, 75, 100)
 private const val GRID_COLS = 8
 private const val GRID_ROWS = 5
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScratchCardScreen(
     coinBalance: Int,
     remainingScratchesToday: Int,
+    dailyScratchLimit: Int,
+    scratchRewards: List<Int>,
     isClaiming: Boolean,
     feedbackMessage: String?,
     feedbackIsError: Boolean,
     adMobConfig: AdMobConfigDoc,
-    onClaimScratchWin: (Int) -> Unit,
+    onClaimScratchWin: (String) -> Unit,
     onOpenWallet: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    isScratchEnabled: Boolean = true,
+    lastCreditedCoins: Int? = null,
     onScratchSound: () -> Unit = {},
     onStopScratchSound: () -> Unit = {}
 ) {
@@ -96,16 +103,31 @@ fun ScratchCardScreen(
     }
 
     val palette = LocalPlazaPalette.current
+    val effectiveRewards = remember(scratchRewards) {
+        scratchRewards
+            .filter { it in 1..RewardsConfigDoc.MAX_REWARD_COINS }
+            .ifEmpty { RewardsConfigDoc.DEFAULT_SCRATCH_REWARDS.map { it.toInt() } }
+    }
     var cardSeed by remember { mutableIntStateOf(0) }
-    val prizeCoins = remember(cardSeed) { SCRATCH_PRIZES[Random.nextInt(SCRATCH_PRIZES.size)] }
+    val cardClaimId = remember(cardSeed) {
+        "scratch_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    }
     var isRevealed by remember(cardSeed) { mutableStateOf(false) }
     val strokePaths = remember(cardSeed) { mutableStateListOf<Path>() }
     var activePath by remember(cardSeed) { mutableStateOf<Path?>(null) }
     val touchedCells = remember(cardSeed) { mutableSetOf<Int>() }
     var drawTick by remember(cardSeed) { mutableIntStateOf(0) }
+    val canScratch = isScratchEnabled && remainingScratchesToday > 0 && dailyScratchLimit > 0
+
+    fun revealCard() {
+        if (isRevealed || !canScratch) return
+        isRevealed = true
+        onStopScratchSound()
+        onClaimScratchWin(cardClaimId)
+    }
 
     fun markScratchedAt(pos: Offset, width: Float, height: Float) {
-        if (isRevealed || remainingScratchesToday <= 0 || width <= 0f || height <= 0f) return
+        if (isRevealed || !canScratch || width <= 0f || height <= 0f) return
         val col = ((pos.x / width) * GRID_COLS).toInt().coerceIn(0, GRID_COLS - 1)
         val row = ((pos.y / height) * GRID_ROWS).toInt().coerceIn(0, GRID_ROWS - 1)
         for (dr in -1..1) {
@@ -117,9 +139,7 @@ fun ScratchCardScreen(
         }
         val ratio = touchedCells.size.toFloat() / (GRID_COLS * GRID_ROWS).toFloat()
         if (ratio >= 0.42f) {
-            isRevealed = true
-            onStopScratchSound()
-            onClaimScratchWin(prizeCoins)
+            revealCard()
         }
     }
 
@@ -201,14 +221,15 @@ fun ScratchCardScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (remainingScratchesToday > 0) {
-                            "$remainingScratchesToday of 3 Scratch Cards Left Today"
-                        } else {
-                            "0 Cards Left Today • Come back tomorrow!"
+                        text = when {
+                            !isScratchEnabled || dailyScratchLimit <= 0 -> "Scratch Card Paused by Admin"
+                            remainingScratchesToday > 0 -> "$remainingScratchesToday of $dailyScratchLimit Scratch Cards Left Today"
+                            else -> "Daily Limit Reached • Come Back Tomorrow!"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF92400E)
+                        color = Color(0xFF92400E),
+                        textAlign = TextAlign.Center
                     )
                 }
 
@@ -239,18 +260,30 @@ fun ScratchCardScreen(
                         AnimatedGoldenCoin(size = 56.dp)
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = if (remainingScratchesToday <= 0 && !isRevealed) {
-                                "Daily Limit Reached"
-                            } else {
-                                "+$prizeCoins COINS"
+                            text = when {
+                                !isScratchEnabled && !isRevealed -> "Scratch Card Paused"
+                                dailyScratchLimit <= 0 && !isRevealed -> "Paused by Admin"
+                                !canScratch && !isRevealed -> "Daily Limit Reached"
+                                isRevealed && isClaiming -> "Verifying Reward..."
+                                isRevealed && !isClaiming && lastCreditedCoins != null -> "+$lastCreditedCoins COINS"
+                                isRevealed && feedbackIsError -> "Claim Failed"
+                                else -> "???"
                             },
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF92400E)
+                            color = Color(0xFF92400E),
+                            textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (isRevealed) "Congratulations!" else "Scratch the foil to reveal",
+                            text = when {
+                                (!isScratchEnabled || dailyScratchLimit <= 0) && !isRevealed -> "Paused by admin"
+                                !canScratch && !isRevealed -> "Come Back Tomorrow!"
+                                isRevealed && isClaiming -> "Selecting your live reward..."
+                                isRevealed && !isClaiming && lastCreditedCoins != null -> "Congratulations!"
+                                isRevealed && feedbackIsError -> "Tap Next Scratch Card to retry"
+                                else -> "Scratch the foil to win!"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFB45309)
@@ -258,7 +291,7 @@ fun ScratchCardScreen(
                     }
 
                     // Scratchable Silver Foil Layer (cleared via BlendMode.Clear)
-                    if (!isRevealed && remainingScratchesToday > 0) {
+                    if (!isRevealed && canScratch) {
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -367,12 +400,48 @@ fun ScratchCardScreen(
                     )
                 }
 
-                if (!isRevealed && remainingScratchesToday > 0) {
+                // Live Admin-Configured Possible Rewards Strip
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFFDE68A), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Possible Scratch Rewards",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF92400E)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        effectiveRewards.forEach { coinVal ->
+                            Text(
+                                text = "+$coinVal Coins",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF92400E),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFFEF3C7))
+                                    .border(1.dp, Color(0xFFFCD34D), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!isRevealed && canScratch) {
                     OutlinedButton(
                         onClick = {
                             if (!isClaiming && !isRevealed) {
-                                isRevealed = true
-                                onClaimScratchWin(prizeCoins)
+                                revealCard()
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
@@ -385,7 +454,7 @@ fun ScratchCardScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Quick Reveal & Claim", fontWeight = FontWeight.ExtraBold)
                     }
-                } else if (isRevealed && remainingScratchesToday > 0 && !isClaiming) {
+                } else if (isRevealed && canScratch && !isClaiming) {
                     Button(
                         onClick = { cardSeed++ },
                         shape = RoundedCornerShape(22.dp),

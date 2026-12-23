@@ -126,8 +126,9 @@ fun StartScreen(
     val displayTitle = if (liveAppName.equals("GK Errow plaza", ignoreCase = true)) {
         "Errow Plaza"
     } else liveAppName
-    val nextDailyStreakDay = (uiState.dailyStreakCount.coerceAtLeast(0) % FirestoreGameRepository.DAILY_STREAK_REWARDS.size) + 1
-    val nextDailyRewardCoins = FirestoreGameRepository.DAILY_STREAK_REWARDS[nextDailyStreakDay - 1]
+    val liveDailyRewards = uiState.rewardsConfig.safeDailyRewards
+    val nextDailyStreakDay = (uiState.dailyStreakCount.coerceAtLeast(0) % liveDailyRewards.size) + 1
+    val nextDailyRewardCoins = liveDailyRewards[nextDailyStreakDay - 1]
 
     Box(
         modifier = modifier
@@ -440,7 +441,7 @@ fun StartScreen(
                         isClaiming = uiState.isClaimingBonus,
                         dailyStreakCount = uiState.dailyStreakCount,
                         onClaimNow = {
-                            if (uiState.isDailyRewardClaimedToday) onOpenDailyReward()
+                            if (uiState.isDailyRewardClaimedToday || !uiState.rewardsConfig.dailyRewardsEnabled) onOpenDailyReward()
                             else onClaimDailyQuick()
                         }
                     )

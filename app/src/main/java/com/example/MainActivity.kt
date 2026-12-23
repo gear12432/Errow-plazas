@@ -299,7 +299,8 @@ private fun ErrowPlazaApp(
                         onToggleVibration = viewModel::onToggleVibration,
                         onResetGameProgress = viewModel::onResetGameProgress,
                         onOpenWallet = viewModel::onOpenWallet,
-                        onClearFeedback = viewModel::onClearProfileFeedback
+                        onClearFeedback = viewModel::onClearProfileFeedback,
+                        onSignOut = onSignOut
                     )
 
                     GameScreen.LEVELS -> LevelsScreen(
@@ -445,6 +446,8 @@ private fun ErrowPlazaApp(
                     GameScreen.SPIN_WHEEL -> SpinWheelScreen(
                         coinBalance = uiState.coins,
                         remainingSpinsToday = uiState.remainingSpinsToday,
+                        dailySpinLimit = uiState.rewardsConfig.safeSpinDailyLimit,
+                        spinSegments = uiState.rewardsConfig.safeSpinSegments,
                         isClaiming = uiState.isClaimingBonus,
                         feedbackMessage = uiState.bonusFeedback,
                         feedbackIsError = uiState.bonusFeedbackIsError,
@@ -452,6 +455,7 @@ private fun ErrowPlazaApp(
                         onClaimSpinWin = viewModel::onClaimSpinWin,
                         onOpenWallet = viewModel::onOpenWallet,
                         onBack = viewModel::onCloseBonusScreen,
+                        isSpinEnabled = uiState.rewardsConfig.spinEnabled,
                         onSpinStartSound = viewModel::onPlaySpinSound,
                         onSpinStopSound = viewModel::onStopSpinSound
                     )
@@ -459,6 +463,8 @@ private fun ErrowPlazaApp(
                     GameScreen.SCRATCH_CARD -> ScratchCardScreen(
                         coinBalance = uiState.coins,
                         remainingScratchesToday = uiState.remainingScratchesToday,
+                        dailyScratchLimit = uiState.rewardsConfig.safeScratchDailyLimit,
+                        scratchRewards = uiState.rewardsConfig.safeScratchRewards,
                         isClaiming = uiState.isClaimingBonus,
                         feedbackMessage = uiState.bonusFeedback,
                         feedbackIsError = uiState.bonusFeedbackIsError,
@@ -466,6 +472,8 @@ private fun ErrowPlazaApp(
                         onClaimScratchWin = viewModel::onClaimScratchWin,
                         onOpenWallet = viewModel::onOpenWallet,
                         onBack = viewModel::onCloseBonusScreen,
+                        isScratchEnabled = uiState.rewardsConfig.scratchEnabled,
+                        lastCreditedCoins = uiState.lastBonusCoinsWon,
                         onScratchSound = viewModel::onPlayScratchSound,
                         onStopScratchSound = viewModel::onStopScratchSound
                     )
@@ -473,6 +481,7 @@ private fun ErrowPlazaApp(
                     GameScreen.DAILY_REWARD -> DailyRewardScreen(
                         coinBalance = uiState.coins,
                         dailyStreakCount = uiState.dailyStreakCount,
+                        dailyRewards = uiState.rewardsConfig.safeDailyRewards,
                         isClaimedToday = uiState.isDailyRewardClaimedToday,
                         isClaiming = uiState.isClaimingBonus,
                         feedbackMessage = uiState.bonusFeedback,
@@ -480,7 +489,8 @@ private fun ErrowPlazaApp(
                         adMobConfig = uiState.adMobConfig,
                         onClaimDailyReward = viewModel::onClaimDailyReward,
                         onOpenWallet = viewModel::onOpenWallet,
-                        onBack = viewModel::onCloseBonusScreen
+                        onBack = viewModel::onCloseBonusScreen,
+                        isDailyEnabled = uiState.rewardsConfig.dailyRewardsEnabled
                     )
                 }
             }
@@ -499,6 +509,7 @@ private fun ErrowPlazaApp(
                     level = uiState.level,
                     currentLayer = uiState.currentLayer,
                     totalLayers = uiState.totalLayers,
+                    remainingArrows = uiState.remainingArrowsInLevel,
                     arrowsCleared = uiState.totalClearedInLevel,
                     coins = uiState.coins,
                     onRetry = viewModel::onRetryLevel,

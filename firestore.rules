@@ -270,6 +270,92 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidRewardsConfig(data) {
+      return data.spinDailyLimit is int && data.spinDailyLimit >= 0 && data.spinDailyLimit <= 100 &&
+             data.scratchDailyLimit is int && data.scratchDailyLimit >= 0 && data.scratchDailyLimit <= 100 &&
+             data.spinValues is list && data.spinValues.size() >= 2 && data.spinValues.size() <= 12 &&
+             data.spinValues[0] is int && data.spinValues[0] >= 1 && data.spinValues[0] <= 10000 &&
+             data.spinColors is list && data.spinColors.size() == data.spinValues.size() &&
+             data.spinColors[0] is string && data.spinColors[0].matches('^#[0-9A-Fa-f]{6}$') &&
+             data.scratchRewards is list && data.scratchRewards.size() >= 1 && data.scratchRewards.size() <= 20 &&
+             data.scratchRewards[0] is int && data.scratchRewards[0] >= 1 && data.scratchRewards[0] <= 10000 &&
+             (!('dailyRewards' in data) || (
+               data.dailyRewards is list && data.dailyRewards.size() == 7 &&
+               data.dailyRewards[0] is int && data.dailyRewards[0] >= 1 && data.dailyRewards[0] <= 10000
+             )) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpinGameSettings(data) {
+      return data.dailyFreeSpins is int && data.dailyFreeSpins >= 0 && data.dailyFreeSpins <= 100 &&
+             data.isEnabled is bool &&
+             data.rewards is list && data.rewards.size() >= 2 && data.rewards.size() <= 12 &&
+             data.rewards[0] is map &&
+             data.rewards[0].coins is int && data.rewards[0].coins >= 1 && data.rewards[0].coins <= 10000 &&
+             data.rewards[0].colorHex is string && data.rewards[0].colorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+             data.rewards[0].enabled is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidScratchGameSettings(data) {
+      return data.dailyFreeScratch is int && data.dailyFreeScratch >= 0 && data.dailyFreeScratch <= 100 &&
+             data.isEnabled is bool &&
+             data.rewards is list && data.rewards.size() >= 1 && data.rewards.size() <= 20 &&
+             (
+               (data.rewards[0] is int && data.rewards[0] >= 1 && data.rewards[0] <= 10000) ||
+               (data.rewards[0] is map &&
+                 data.rewards[0].coins is int && data.rewards[0].coins >= 1 && data.rewards[0].coins <= 10000 &&
+                 data.rewards[0].enabled is bool)
+             ) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDailyRewardGameSettings(data) {
+      return data.day1 is int && data.day1 >= 1 && data.day1 <= 10000 &&
+             data.day2 is int && data.day2 >= 1 && data.day2 <= 10000 &&
+             data.day3 is int && data.day3 >= 1 && data.day3 <= 10000 &&
+             data.day4 is int && data.day4 >= 1 && data.day4 <= 10000 &&
+             data.day5 is int && data.day5 >= 1 && data.day5 <= 10000 &&
+             data.day6 is int && data.day6 >= 1 && data.day6 <= 10000 &&
+             data.day7 is int && data.day7 >= 1 && data.day7 <= 10000 &&
+             data.isEnabled is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGameClaim(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.gameType is string && data.gameType in ['SPIN', 'SCRATCH', 'DAILY_REWARD'] &&
+             data.rewardCoins is int && data.rewardCoins >= 1 && data.rewardCoins <= 10000 &&
+             data.claimDate is string && data.claimDate.size() >= 8 && data.claimDate.size() <= 20 &&
+             data.claimTimestamp is timestamp && data.claimTimestamp <= request.time &&
+             data.status is string && data.status in ['COMPLETED', 'REJECTED'] &&
+             data.uniqueClaimId is string && isValidId(data.uniqueClaimId);
+    }
+
+    function isValidGlobalWalletTransaction(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.transactionType is string && data.transactionType in [
+               'LEVEL_REWARD',
+               'HINT_SPEND',
+               'CONTINUE_SPEND',
+               'WITHDRAWAL_DEBIT',
+               'WITHDRAWAL_REFUND',
+               'ADMIN_CREDIT',
+               'ADMIN_DEBIT',
+               'REFERRAL_BONUS',
+               'SPIN_REWARD',
+               'SCRATCH_REWARD',
+               'DAILY_REWARD'
+             ] &&
+             data.amount is int && data.amount != 0 &&
+             data.amount >= -10000000 && data.amount <= 10000000 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.gameType is string && data.gameType.size() >= 1 && data.gameType.size() <= 40 &&
+             data.transactionId is string && isValidId(data.transactionId) &&
+             data.timestamp is timestamp && data.timestamp <= request.time &&
+             data.status is string && data.status in ['COMPLETED', 'PENDING', 'REJECTED'];
+    }
+
     function isValidAdminMember(data) {
       return data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
@@ -535,7 +621,7 @@ service cloud.firestore {
     // --- Collection: /app_config/{configId} ---
     match /app_config/{configId} {
       allow get: if isValidId(configId) && (
-                    (configId in ['admob', 'settings'] && isSignedIn()) ||
+                    (configId in ['admob', 'settings', 'rewards'] && isSignedIn()) ||
                     configId == 'app_update'
                   );
       allow list: if isAdmin();
@@ -588,6 +674,17 @@ service cloud.firestore {
                                      'publishedAt', 'updatedAt'
                                    ]) &&
                                    isValidAppUpdateConfig(incoming())
+                                 ) ||
+                                 (configId == 'rewards' &&
+                                   incoming().keys().hasAll([
+                                     'spinDailyLimit', 'spinValues', 'spinColors',
+                                     'scratchDailyLimit', 'scratchRewards', 'updatedAt'
+                                   ]) &&
+                                   incoming().keys().hasOnly([
+                                     'spinDailyLimit', 'spinValues', 'spinColors',
+                                     'scratchDailyLimit', 'scratchRewards', 'dailyRewards', 'updatedAt'
+                                   ]) &&
+                                   isValidRewardsConfig(incoming())
                                  )
                                );
 
@@ -803,6 +900,91 @@ service cloud.firestore {
                        isValidAnnouncement(incoming());
 
       allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // --- Collection: /gameSettings/{settingId} ---
+    // Canonical real-time Admin-controlled configs: spin, scratch, dailyReward
+    match /gameSettings/{settingId} {
+      allow get: if isSignedIn() && settingId in ['spin', 'scratch', 'dailyReward'];
+      allow list: if isSignedIn();
+
+      allow create, update: if isSignedIn() && isAdmin() && (
+        (settingId == 'spin' &&
+          incoming().keys().hasAll(['rewards', 'dailyFreeSpins', 'isEnabled', 'updatedAt']) &&
+          incoming().keys().hasOnly(['rewards', 'dailyFreeSpins', 'isEnabled', 'updatedAt']) &&
+          isValidSpinGameSettings(incoming())
+        ) ||
+        (settingId == 'scratch' &&
+          incoming().keys().hasAll(['rewards', 'dailyFreeScratch', 'isEnabled', 'updatedAt']) &&
+          incoming().keys().hasOnly(['rewards', 'dailyFreeScratch', 'isEnabled', 'updatedAt']) &&
+          isValidScratchGameSettings(incoming())
+        ) ||
+        (settingId == 'dailyReward' &&
+          incoming().keys().hasAll([
+            'day1', 'day2', 'day3', 'day4', 'day5', 'day6', 'day7', 'isEnabled', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'day1', 'day2', 'day3', 'day4', 'day5', 'day6', 'day7', 'isEnabled', 'updatedAt'
+          ]) &&
+          isValidDailyRewardGameSettings(incoming())
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /gameClaims/{claimId} ---
+    // Immutable anti-cheat claim audit receipts (prevents duplicate/replay claims).
+    match /gameClaims/{claimId} {
+      allow get: if isValidId(claimId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(claimId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().uniqueClaimId == claimId &&
+                       incoming().status == 'COMPLETED' &&
+                       !exists(/databases/$(database)/documents/gameClaims/$(claimId)) &&
+                       exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE' &&
+                       incoming().keys().hasAll([
+                         'userId', 'gameType', 'rewardCoins', 'claimDate',
+                         'claimTimestamp', 'status', 'uniqueClaimId'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'gameType', 'rewardCoins', 'claimDate',
+                         'claimTimestamp', 'status', 'uniqueClaimId'
+                       ]) &&
+                       isValidGameClaim(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- Collection: /walletTransactions/{transactionId} ---
+    // Immutable global wallet transaction audit ledger for Spin, Scratch & Daily Rewards.
+    match /walletTransactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(transactionId) &&
+                       incoming().transactionId == transactionId &&
+                       !exists(/databases/$(database)/documents/walletTransactions/$(transactionId)) &&
+                       incoming().keys().hasAll([
+                         'userId', 'transactionType', 'amount', 'description',
+                         'gameType', 'transactionId', 'timestamp', 'status'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'transactionType', 'amount', 'description',
+                         'gameType', 'transactionId', 'timestamp', 'status'
+                       ]) &&
+                       isValidGlobalWalletTransaction(incoming()) && (
+                         isAdmin() ||
+                         (incoming().userId == request.auth.uid &&
+                           incoming().transactionType in ['SPIN_REWARD', 'SCRATCH_REWARD', 'DAILY_REWARD'])
+                       );
+
+      allow update, delete: if false;
     }
 
     // --- Collection: /admins/{adminUid} ---

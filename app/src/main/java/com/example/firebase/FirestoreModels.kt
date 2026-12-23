@@ -374,3 +374,286 @@ data class UserNotificationDoc(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+data class SpinSegment(
+    val coins: Int,
+    val colorHex: String,
+    val enabled: Boolean = true
+)
+
+data class ScratchRewardItem(
+    val coins: Int,
+    val enabled: Boolean = true
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RewardsConfigDoc(
+    @DocumentId val id: String = "rewards",
+    val spinEnabled: Boolean = true,
+    val spinDailyLimit: Long = DEFAULT_SPIN_DAILY_LIMIT,
+    val spinSegmentsList: List<SpinSegment> = emptyList(),
+    val spinValues: List<Long> = DEFAULT_SPIN_VALUES,
+    val spinColors: List<String> = DEFAULT_SPIN_COLORS,
+    val scratchEnabled: Boolean = true,
+    val scratchDailyLimit: Long = DEFAULT_SCRATCH_DAILY_LIMIT,
+    val scratchRewardItems: List<ScratchRewardItem> = emptyList(),
+    val scratchRewards: List<Long> = DEFAULT_SCRATCH_REWARDS,
+    val dailyRewardsEnabled: Boolean = true,
+    val dailyRewards: List<Long> = DEFAULT_DAILY_REWARDS,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val safeSpinDailyLimit: Int
+        get() = spinDailyLimit.coerceIn(0L, MAX_DAILY_LIMIT).toInt()
+
+    val safeScratchDailyLimit: Int
+        get() = scratchDailyLimit.coerceIn(0L, MAX_DAILY_LIMIT).toInt()
+
+    val safeSpinSegments: List<SpinSegment>
+        get() {
+            if (spinSegmentsList.size >= 2) {
+                val enabledOnly = spinSegmentsList
+                    .take(MAX_SPIN_SEGMENTS)
+                    .filter { it.enabled && it.coins in 1..MAX_REWARD_COINS }
+                return if (enabledOnly.size >= 2) enabledOnly else spinSegmentsList.take(MAX_SPIN_SEGMENTS)
+            }
+            val count = minOf(spinValues.size, MAX_SPIN_SEGMENTS)
+            val parsed = (0 until count).mapNotNull { idx ->
+                val coins = spinValues[idx].toInt()
+                if (coins !in 1..MAX_REWARD_COINS) return@mapNotNull null
+                val rawColor = spinColors.getOrNull(idx).orEmpty().trim()
+                val validHex = RewardsConfigMapper.normalizeHexColor(rawColor)
+                    ?: DEFAULT_SPIN_COLORS[idx % DEFAULT_SPIN_COLORS.size]
+                SpinSegment(coins = coins, colorHex = validHex, enabled = true)
+            }
+            return if (parsed.size >= 2) parsed else DEFAULT_SPIN_SEGMENTS
+        }
+
+    val safeSpinValues: List<Int>
+        get() = safeSpinSegments.map { it.coins }
+
+    val safeScratchRewards: List<Int>
+        get() {
+            if (scratchRewardItems.isNotEmpty()) {
+                val enabledOnly = scratchRewardItems
+                    .take(MAX_SCRATCH_REWARDS)
+                    .filter { it.enabled && it.coins in 1..MAX_REWARD_COINS }
+                    .map { it.coins }
+                if (enabledOnly.isNotEmpty()) return enabledOnly
+            }
+            val parsed = scratchRewards
+                .take(MAX_SCRATCH_REWARDS)
+                .mapNotNull { value -> value.toInt().takeIf { it in 1..MAX_REWARD_COINS } }
+            return if (parsed.isNotEmpty()) parsed else DEFAULT_SCRATCH_REWARDS.map { it.toInt() }
+        }
+
+    val safeDailyRewards: List<Int>
+        get() {
+            val parsed = dailyRewards
+                .take(DAILY_REWARD_DAYS)
+                .mapNotNull { value -> value.toInt().takeIf { it in 1..MAX_REWARD_COINS } }
+            return if (parsed.size == DAILY_REWARD_DAYS) parsed else DEFAULT_DAILY_REWARDS.map { it.toInt() }
+        }
+
+    companion object {
+        const val DEFAULT_SPIN_DAILY_LIMIT = 3L
+        const val DEFAULT_SCRATCH_DAILY_LIMIT = 3L
+        const val MAX_DAILY_LIMIT = 100L
+        const val MAX_SPIN_SEGMENTS = 12
+        const val MAX_SCRATCH_REWARDS = 20
+        const val DAILY_REWARD_DAYS = 7
+        const val MAX_REWARD_COINS = 10000
+
+        val DEFAULT_SPIN_VALUES = listOf(10L, 20L, 30L, 50L, 75L, 100L, 15L, 40L)
+        val DEFAULT_SPIN_COLORS = listOf(
+            "#0E74E7",
+            "#F59E0B",
+            "#10B981",
+            "#8B5CF6",
+            "#EF4444",
+            "#F97316",
+            "#06B6D4",
+            "#EC4899"
+        )
+        val DEFAULT_SCRATCH_REWARDS = listOf(15L, 25L, 35L, 50L, 75L, 100L)
+        val DEFAULT_DAILY_REWARDS = listOf(25L, 40L, 60L, 80L, 100L, 130L, 200L)
+        val DEFAULT_SPIN_SEGMENTS = DEFAULT_SPIN_VALUES.mapIndexed { idx, value ->
+            SpinSegment(coins = value.toInt(), colorHex = DEFAULT_SPIN_COLORS[idx], enabled = true)
+        }
+    }
+}
+
+object RewardsConfigMapper {
+    private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
+
+    fun normalizeHexColor(raw: String): String? {
+        val trimmed = raw.trim().uppercase()
+        val withHash = if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+        return withHash.takeIf { HEX_COLOR_REGEX.matches(it) }
+    }
+
+    fun parseHexColorArgb(raw: String, fallbackArgb: Long = 0xFF0E74E7L): Long {
+        val normalized = normalizeHexColor(raw) ?: return fallbackArgb
+        val rgb = normalized.removePrefix("#").toLongOrNull(16) ?: return fallbackArgb
+        return 0xFF000000L or rgb
+    }
+
+    fun fromMap(id: String, data: Map<String, Any?>, updatedAt: Timestamp? = null): RewardsConfigDoc {
+        val spinLimit = (data["spinDailyLimit"] as? Number)?.toLong()
+            ?.coerceIn(0L, RewardsConfigDoc.MAX_DAILY_LIMIT)
+            ?: RewardsConfigDoc.DEFAULT_SPIN_DAILY_LIMIT
+        val scratchLimit = (data["scratchDailyLimit"] as? Number)?.toLong()
+            ?.coerceIn(0L, RewardsConfigDoc.MAX_DAILY_LIMIT)
+            ?: RewardsConfigDoc.DEFAULT_SCRATCH_DAILY_LIMIT
+
+        val rawSpinValues = (data["spinValues"] as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong()?.takeIf { v -> v in 1L..RewardsConfigDoc.MAX_REWARD_COINS.toLong() } }
+            ?.take(RewardsConfigDoc.MAX_SPIN_SEGMENTS)
+            .orEmpty()
+        val rawSpinColors = (data["spinColors"] as? List<*>)
+            ?.mapIndexed { idx, item ->
+                val raw = item as? String ?: ""
+                normalizeHexColor(raw) ?: RewardsConfigDoc.DEFAULT_SPIN_COLORS[idx % RewardsConfigDoc.DEFAULT_SPIN_COLORS.size]
+            }
+            ?.take(RewardsConfigDoc.MAX_SPIN_SEGMENTS)
+            .orEmpty()
+
+        val resolvedSpinValues = if (rawSpinValues.size >= 2) rawSpinValues else RewardsConfigDoc.DEFAULT_SPIN_VALUES
+        val resolvedSpinColors = if (rawSpinValues.size >= 2) {
+            resolvedSpinValues.indices.map { idx ->
+                rawSpinColors.getOrNull(idx) ?: RewardsConfigDoc.DEFAULT_SPIN_COLORS[idx % RewardsConfigDoc.DEFAULT_SPIN_COLORS.size]
+            }
+        } else {
+            RewardsConfigDoc.DEFAULT_SPIN_COLORS
+        }
+        val resolvedSegments = resolvedSpinValues.mapIndexed { idx, v ->
+            SpinSegment(coins = v.toInt(), colorHex = resolvedSpinColors[idx], enabled = true)
+        }
+
+        val rawScratchRewards = (data["scratchRewards"] as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong()?.takeIf { v -> v in 1L..RewardsConfigDoc.MAX_REWARD_COINS.toLong() } }
+            ?.take(RewardsConfigDoc.MAX_SCRATCH_REWARDS)
+            .orEmpty()
+        val resolvedScratchRewards = if (rawScratchRewards.isNotEmpty()) {
+            rawScratchRewards
+        } else {
+            RewardsConfigDoc.DEFAULT_SCRATCH_REWARDS
+        }
+
+        val rawDailyRewards = (data["dailyRewards"] as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong()?.takeIf { v -> v in 1L..RewardsConfigDoc.MAX_REWARD_COINS.toLong() } }
+            ?.take(RewardsConfigDoc.DAILY_REWARD_DAYS)
+            .orEmpty()
+        val resolvedDailyRewards = if (rawDailyRewards.size == RewardsConfigDoc.DAILY_REWARD_DAYS) {
+            rawDailyRewards
+        } else {
+            RewardsConfigDoc.DEFAULT_DAILY_REWARDS
+        }
+
+        return RewardsConfigDoc(
+            id = id,
+            spinEnabled = (data["spinEnabled"] as? Boolean) ?: true,
+            spinDailyLimit = spinLimit,
+            spinSegmentsList = resolvedSegments,
+            spinValues = resolvedSpinValues,
+            spinColors = resolvedSpinColors,
+            scratchEnabled = (data["scratchEnabled"] as? Boolean) ?: true,
+            scratchDailyLimit = scratchLimit,
+            scratchRewardItems = resolvedScratchRewards.map { ScratchRewardItem(it.toInt(), true) },
+            scratchRewards = resolvedScratchRewards,
+            dailyRewardsEnabled = (data["dailyRewardsEnabled"] as? Boolean) ?: true,
+            dailyRewards = resolvedDailyRewards,
+            updatedAt = updatedAt
+        )
+    }
+
+    fun applySpinSettingsMap(base: RewardsConfigDoc, data: Map<String, Any?>): RewardsConfigDoc {
+        val dailyFreeSpins = (data["dailyFreeSpins"] as? Number)?.toLong()
+            ?.coerceIn(0L, RewardsConfigDoc.MAX_DAILY_LIMIT)
+            ?: base.spinDailyLimit
+        val isEnabled = (data["isEnabled"] as? Boolean) ?: true
+        val parsedSegments = (data["rewards"] as? List<*>)
+            ?.mapIndexedNotNull { idx, item ->
+                val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+                val coins = (map["coins"] as? Number)?.toInt()
+                    ?.takeIf { it in 1..RewardsConfigDoc.MAX_REWARD_COINS }
+                    ?: return@mapIndexedNotNull null
+                val hex = normalizeHexColor(map["colorHex"] as? String ?: "")
+                    ?: RewardsConfigDoc.DEFAULT_SPIN_COLORS[idx % RewardsConfigDoc.DEFAULT_SPIN_COLORS.size]
+                val enabled = (map["enabled"] as? Boolean) ?: true
+                SpinSegment(coins = coins, colorHex = hex, enabled = enabled)
+            }
+            ?.take(RewardsConfigDoc.MAX_SPIN_SEGMENTS)
+            .orEmpty()
+        return if (parsedSegments.size >= 2) {
+            base.copy(
+                spinEnabled = isEnabled,
+                spinDailyLimit = dailyFreeSpins,
+                spinSegmentsList = parsedSegments,
+                spinValues = parsedSegments.map { it.coins.toLong() },
+                spinColors = parsedSegments.map { it.colorHex }
+            )
+        } else {
+            base.copy(spinEnabled = isEnabled, spinDailyLimit = dailyFreeSpins)
+        }
+    }
+
+    fun applyScratchSettingsMap(base: RewardsConfigDoc, data: Map<String, Any?>): RewardsConfigDoc {
+        val dailyFreeScratch = (data["dailyFreeScratch"] as? Number)?.toLong()
+            ?.coerceIn(0L, RewardsConfigDoc.MAX_DAILY_LIMIT)
+            ?: base.scratchDailyLimit
+        val isEnabled = (data["isEnabled"] as? Boolean) ?: true
+        val parsedItems = (data["rewards"] as? List<*>)
+            ?.mapNotNull { item ->
+                when (item) {
+                    is Map<*, *> -> {
+                        val coins = (item["coins"] as? Number)?.toInt()
+                            ?.takeIf { it in 1..RewardsConfigDoc.MAX_REWARD_COINS }
+                            ?: return@mapNotNull null
+                        val enabled = (item["enabled"] as? Boolean) ?: true
+                        ScratchRewardItem(coins = coins, enabled = enabled)
+                    }
+                    is Number -> {
+                        val coins = item.toInt()
+                            .takeIf { it in 1..RewardsConfigDoc.MAX_REWARD_COINS }
+                            ?: return@mapNotNull null
+                        ScratchRewardItem(coins = coins, enabled = true)
+                    }
+                    else -> null
+                }
+            }
+            ?.take(RewardsConfigDoc.MAX_SCRATCH_REWARDS)
+            .orEmpty()
+        return if (parsedItems.isNotEmpty()) {
+            base.copy(
+                scratchEnabled = isEnabled,
+                scratchDailyLimit = dailyFreeScratch,
+                scratchRewardItems = parsedItems,
+                scratchRewards = parsedItems.map { it.coins.toLong() }
+            )
+        } else {
+            base.copy(scratchEnabled = isEnabled, scratchDailyLimit = dailyFreeScratch)
+        }
+    }
+
+    fun applyDailyRewardSettingsMap(base: RewardsConfigDoc, data: Map<String, Any?>): RewardsConfigDoc {
+        val isEnabled = (data["isEnabled"] as? Boolean) ?: true
+        val days = (1..RewardsConfigDoc.DAILY_REWARD_DAYS).map { day ->
+            (data["day$day"] as? Number)?.toLong()
+                ?.takeIf { it in 1L..RewardsConfigDoc.MAX_REWARD_COINS.toLong() }
+                ?: base.dailyRewards.getOrElse(day - 1) { RewardsConfigDoc.DEFAULT_DAILY_REWARDS[day - 1] }
+        }
+        return base.copy(
+            dailyRewardsEnabled = isEnabled,
+            dailyRewards = days
+        )
+    }
+}
+
+fun DocumentSnapshot.toRewardsConfigDocSafe(): RewardsConfigDoc {
+    val raw = data ?: return RewardsConfigDoc(id = id)
+    return RewardsConfigMapper.fromMap(
+        id = id,
+        data = raw,
+        updatedAt = getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    )
+}

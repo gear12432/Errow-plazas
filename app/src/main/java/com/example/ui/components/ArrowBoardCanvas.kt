@@ -24,15 +24,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -87,9 +91,23 @@ private data class GridMetrics(
         get() = Rect(originX, originY, originX + gridWidth, originY + gridHeight)
 }
 
-private const val DEFAULT_COMPACT_ZOOM = 0.80f
-private const val MIN_ZOOM = 0.55f
-private const val MAX_ZOOM = 3.00f
+private const val DEFAULT_FIT_ZOOM = 0.94f
+private const val MIN_ZOOM = 0.62f
+
+private fun maxZoomForGrid(rows: Int, cols: Int): Float {
+    val dim = maxOf(rows, cols)
+    return (dim * 0.135f).coerceIn(3.2f, 16.0f)
+}
+
+private fun doubleTapZoomForGrid(rows: Int, cols: Int): Float {
+    val dim = maxOf(rows, cols)
+    return when {
+        dim <= 24 -> 1.85f
+        dim <= 46 -> 2.6f
+        dim <= 75 -> 4.0f
+        else -> 6.0f
+    }
+}
 
 /**
  * Shared arrow launch motion timing (~40% slower than previous speed with true ease-in-out)
@@ -134,13 +152,14 @@ fun SnakeArrowMazeBoard(
     val scope = rememberCoroutineScope()
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // Starts at compact small box size; player can smoothly pinch zoom-in/zoom-out AND smoothly swipe/pan in any direction
-    val zoomScaleAnim = remember(layerGenerationId) { Animatable(DEFAULT_COMPACT_ZOOM) }
+    val maxZoom = remember(rows, cols) { maxZoomForGrid(rows, cols) }
+    val doubleTapZoom = remember(rows, cols) { doubleTapZoomForGrid(rows, cols) }
+    val zoomScaleAnim = remember(layerGenerationId) { Animatable(DEFAULT_FIT_ZOOM) }
     val panXAnim = remember(layerGenerationId) { Animatable(0f) }
     val panYAnim = remember(layerGenerationId) { Animatable(0f) }
 
     // Smooth board entrance scale & fade on new level / new shape / new layer
-    val boardEntrance = remember(layerGenerationId) { Animatable(0.84f) }
+    val boardEntrance = remember(layerGenerationId) { Animatable(0.86f) }
     val boardAlpha = remember(layerGenerationId) { Animatable(0f) }
     LaunchedEffect(layerGenerationId) {
         launch { boardAlpha.animateTo(1f, tween(320)) }
@@ -224,9 +243,10 @@ fun SnakeArrowMazeBoard(
             .pointerInput(rows, cols, layerGenerationId) {
                 // Smooth pinch zoom-in / zoom-out AND smooth single-finger pan/swipe left-right-up-down at ANY zoom level
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (zoomScaleAnim.value * zoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                    val maxPanX = (canvasSize.width * 0.45f) * newScale.coerceAtLeast(0.85f)
-                    val maxPanY = (canvasSize.height * 0.40f) * newScale.coerceAtLeast(0.85f)
+                    val newScale = (zoomScaleAnim.value * zoom).coerceIn(MIN_ZOOM, maxZoom)
+                    val panFactor = if (newScale > 1.0f) 0.50f else 0.35f
+                    val maxPanX = (canvasSize.width * panFactor) * newScale.coerceAtLeast(0.85f)
+                    val maxPanY = (canvasSize.height * panFactor) * newScale.coerceAtLeast(0.85f)
                     val targetX = (panXAnim.value + pan.x).coerceIn(-maxPanX, maxPanX)
                     val targetY = (panYAnim.value + pan.y).coerceIn(-maxPanY, maxPanY)
                     scope.launch {
@@ -238,18 +258,27 @@ fun SnakeArrowMazeBoard(
             }
             .pointerInput(rows, cols, layerGenerationId) {
                 detectTapGestures(
-                    onDoubleTap = {
+                    onDoubleTap = { tapOffset ->
                         scope.launch {
                             val springSpec = spring<Float>(
                                 dampingRatio = Spring.DampingRatioNoBouncy,
                                 stiffness = Spring.StiffnessMediumLow
                             )
-                            if (zoomScaleAnim.value > 1.08f) {
-                                launch { zoomScaleAnim.animateTo(DEFAULT_COMPACT_ZOOM, springSpec) }
+                            if (zoomScaleAnim.value > DEFAULT_FIT_ZOOM * 1.25f) {
+                                launch { zoomScaleAnim.animateTo(DEFAULT_FIT_ZOOM, springSpec) }
                                 launch { panXAnim.animateTo(0f, springSpec) }
                                 launch { panYAnim.animateTo(0f, springSpec) }
                             } else {
-                                launch { zoomScaleAnim.animateTo(1.50f, springSpec) }
+                                val targetScale = doubleTapZoom.coerceAtMost(maxZoom)
+                                val cx = canvasSize.width / 2f
+                                val cy = canvasSize.height / 2f
+                                val maxPanX = (canvasSize.width * 0.50f) * targetScale
+                                val maxPanY = (canvasSize.height * 0.50f) * targetScale
+                                val focusPanX = ((cx - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxPanX, maxPanX)
+                                val focusPanY = ((cy - tapOffset.y) * (targetScale - 1f)).coerceIn(-maxPanY, maxPanY)
+                                launch { zoomScaleAnim.animateTo(targetScale, springSpec) }
+                                launch { panXAnim.animateTo(focusPanX, springSpec) }
+                                launch { panYAnim.animateTo(focusPanY, springSpec) }
                             }
                         }
                     },
@@ -344,17 +373,24 @@ fun SnakeArrowMazeBoard(
                 style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round)
             )
 
-            // High-contrast arrow ink color directly from the active theme palette
+            // High-contrast arrow ink color directly from the active theme palette (proportional scaling prevents overlap at any arrow count)
             val idleInkColor = palette.arrowStroke
-            val strokePx = (metrics.cellPx * 0.175f).coerceIn(3.4f, 10.2f)
+            val strokePx = (metrics.cellPx * 0.175f).coerceIn(1.05f, 10.2f)
 
-            val normalArrows = arrows.filter { !it.isLaunching && it.id != hintArrowId }
-            val hintedArrows = arrows.filter { !it.isLaunching && it.id == hintArrowId }
-            val launchingArrows = arrows.filter { it.isLaunching }
+            val normalArrows = ArrayList<SnakeArrow>(arrows.size)
+            val hintedArrows = ArrayList<SnakeArrow>(2)
+            val launchingArrows = ArrayList<SnakeArrow>(8)
+            for (arrow in arrows) {
+                when {
+                    arrow.isLaunching -> launchingArrows.add(arrow)
+                    arrow.id == hintArrowId -> hintedArrows.add(arrow)
+                    else -> normalArrows.add(arrow)
+                }
+            }
 
             // 4. Everything stationary (guides, dot grid, idle & hinted arrows) is strictly inside the shape path!
             clipPath(path = shapePath) {
-                if (showGridGuides) {
+                if (showGridGuides && rows <= 65 && cols <= 65) {
                     val dash = PathEffect.dashPathEffect(floatArrayOf(7f, 7f), 0f)
                     for (r in 0 until rows) {
                         val y = metrics.originY + (r + 0.5f) * metrics.cellPx
@@ -362,7 +398,7 @@ fun SnakeArrowMazeBoard(
                             color = palette.guideLineColor,
                             start = Offset(metrics.originX, y),
                             end = Offset(metrics.originX + cols * metrics.cellPx, y),
-                            strokeWidth = 1.1.dp.toPx(),
+                            strokeWidth = (metrics.cellPx * 0.04f).coerceIn(0.6f, 2.2f),
                             pathEffect = dash
                         )
                     }
@@ -372,21 +408,23 @@ fun SnakeArrowMazeBoard(
                             color = palette.guideLineColor,
                             start = Offset(x, metrics.originY),
                             end = Offset(x, metrics.originY + rows * metrics.cellPx),
-                            strokeWidth = 1.1.dp.toPx(),
+                            strokeWidth = (metrics.cellPx * 0.04f).coerceIn(0.6f, 2.2f),
                             pathEffect = dash
                         )
                     }
                 }
 
-                // Theme-matched dot matrix strictly inside the shape
-                val dotRadius = (metrics.cellPx * 0.085f).coerceIn(1.8f, 4.6f)
-                for (cell in maskCells) {
-                    val pt = cellCenter(cell.row, cell.col, metrics)
-                    drawCircle(
-                        color = palette.dotColor,
-                        radius = dotRadius,
-                        center = pt
-                    )
+                // Theme-matched dot matrix strictly inside the shape (auto-hidden on very dense boards for crisp 60fps legibility)
+                if (rows <= 44 && cols <= 44) {
+                    val dotRadius = (metrics.cellPx * 0.085f).coerceIn(1.2f, 4.6f)
+                    for (cell in maskCells) {
+                        val pt = cellCenter(cell.row, cell.col, metrics)
+                        drawCircle(
+                            color = palette.dotColor,
+                            radius = dotRadius,
+                            center = pt
+                        )
+                    }
                 }
 
                 // Idle / blocked arrows
@@ -456,6 +494,88 @@ fun SnakeArrowMazeBoard(
         floatingCoins.forEach { coinEvent ->
             key(coinEvent.id) {
                 FloatingCoinBanner(event = coinEvent, palette = palette)
+            }
+        }
+
+        // Compact floating zoom controls (bottom-right) so players can easily inspect & tap every arrow on large boards
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 6.dp, bottom = 4.dp)
+                .shadow(6.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.22f))
+                .clip(CircleShape)
+                .background(palette.surfaceCard.copy(alpha = 0.92f))
+                .border(1.dp, palette.pillBorder, CircleShape)
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        scope.launch {
+                            val next = (zoomScaleAnim.value / 1.35f).coerceIn(MIN_ZOOM, maxZoom)
+                            zoomScaleAnim.animateTo(next, tween(180))
+                            if (next <= DEFAULT_FIT_ZOOM + 0.04f) {
+                                launch { panXAnim.animateTo(0f, tween(180)) }
+                                launch { panYAnim.animateTo(0f, tween(180)) }
+                            }
+                        }
+                    }
+                    .testTag("board_zoom_out_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "Zoom out board",
+                    tint = palette.primaryBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        scope.launch {
+                            launch { zoomScaleAnim.animateTo(DEFAULT_FIT_ZOOM, tween(200)) }
+                            launch { panXAnim.animateTo(0f, tween(200)) }
+                            launch { panYAnim.animateTo(0f, tween(200)) }
+                        }
+                    }
+                    .testTag("board_zoom_fit_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FitScreen,
+                    contentDescription = "Fit board to screen",
+                    tint = palette.primaryBlue,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        scope.launch {
+                            val next = (zoomScaleAnim.value * 1.35f).coerceIn(MIN_ZOOM, maxZoom)
+                            zoomScaleAnim.animateTo(next, tween(180))
+                        }
+                    }
+                    .testTag("board_zoom_in_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Zoom in board",
+                    tint = palette.primaryBlue,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -575,8 +695,8 @@ private fun DrawScope.drawSnakeArrow(
         arrow.headDirection.dCol.toFloat() to arrow.headDirection.dRow.toFloat()
     }
 
-    val headLength = (metrics.cellPx * 0.36f).coerceIn(6.5f, 20f)
-    val headHalfWidth = (metrics.cellPx * 0.25f).coerceIn(4.8f, 15f)
+    val headLength = (metrics.cellPx * 0.38f).coerceIn(2.2f, 20f)
+    val headHalfWidth = (metrics.cellPx * 0.255f).coerceIn(1.5f, 15f)
 
     val tipApex = Offset(
         x = tipBase.x + tx * (headLength * 0.48f),
@@ -594,7 +714,7 @@ private fun DrawScope.drawSnakeArrow(
 
     val bodyPath = buildRoundedPolylinePath(
         points = trimmedPts,
-        cornerRadius = metrics.cellPx * 0.24f
+        cornerRadius = if (metrics.cellPx >= 5f) metrics.cellPx * 0.24f else 0f
     )
 
     val headPath = Path().apply {
@@ -783,12 +903,26 @@ private fun findTappedArrow(
     arrows: List<SnakeArrow>,
     metrics: GridMetrics
 ): SnakeArrow? {
+    val tapCol = (tapPt.x - metrics.originX) / metrics.cellPx - 0.5f
+    val tapRow = (tapPt.y - metrics.originY) / metrics.cellPx - 0.5f
     val maxHitDist = metrics.cellPx * 0.65f
     var bestArrow: SnakeArrow? = null
     var bestDist = maxHitDist
 
     for (arrow in arrows) {
         if (arrow.isLaunching || arrow.cells.size < 2) continue
+        // Fast cell-space bounding reject keeps tap lookup instantaneous even at 5,050+ arrows
+        var minR = arrow.cells[0].row
+        var maxR = minR
+        var minC = arrow.cells[0].col
+        var maxC = minC
+        for (i in 1 until arrow.cells.size) {
+            val c = arrow.cells[i]
+            if (c.row < minR) minR = c.row else if (c.row > maxR) maxR = c.row
+            if (c.col < minC) minC = c.col else if (c.col > maxC) maxC = c.col
+        }
+        if (tapRow < minR - 1.1f || tapRow > maxR + 1.1f || tapCol < minC - 1.1f || tapCol > maxC + 1.1f) continue
+
         for (i in 0 until arrow.cells.lastIndex) {
             val a = cellCenter(arrow.cells[i].row, arrow.cells[i].col, metrics)
             val b = cellCenter(arrow.cells[i + 1].row, arrow.cells[i + 1].col, metrics)

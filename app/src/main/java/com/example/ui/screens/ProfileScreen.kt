@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -109,6 +110,7 @@ fun ProfileScreen(
     onResetGameProgress: () -> Unit,
     onOpenWallet: () -> Unit,
     onClearFeedback: () -> Unit,
+    onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -121,6 +123,7 @@ fun ProfileScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -369,6 +372,32 @@ fun ProfileScreen(
                     }
                 }
 
+                // 6. LOGOUT BUTTON
+                Button(
+                    onClick = { showLogoutConfirm = true },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("profile_logout_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = "Log out",
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Logout",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(18.dp))
             }
         }
@@ -456,7 +485,7 @@ fun ProfileScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Features automatic unlimited arrow progression: Level 1 starts at 100 arrows " +
-                            "and every next level adds +50 arrows across multi-wave handcrafted shapes.",
+                            "and every next level adds +50 arrows inside one dynamic puzzle board.",
                         fontSize = 13.sp,
                         color = Color(0xFF334155),
                         lineHeight = 19.sp
@@ -510,6 +539,46 @@ fun ProfileScreen(
                     modifier = Modifier.testTag("profile_reset_confirm_button")
                 ) {
                     Text("Reset Progress")
+                }
+            }
+        )
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    "Log Out?",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFDC2626)
+                )
+            },
+            text = {
+                Text(
+                    "Are you sure you want to log out of your Errow Plaza account? " +
+                        "Your level progress, coins, and profile stats remain safely saved.",
+                    fontSize = 14.sp,
+                    color = Color(0xFF334155),
+                    lineHeight = 20.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Cancel", color = HomeDesignTokens.DarkNavy)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutConfirm = false
+                        onSignOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    modifier = Modifier.testTag("profile_logout_confirm_button")
+                ) {
+                    Text("Logout")
                 }
             }
         )

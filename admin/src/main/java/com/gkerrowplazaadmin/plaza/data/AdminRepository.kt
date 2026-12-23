@@ -424,6 +424,422 @@ class AdminRepository(
         )
     }
 
+    fun observeRewardsConfig(adminUid: String): Flow<AdminRewardsConfig> = flow {
+        val spinFlow = db.collection("gameSettings").document("spin")
+            .snapshots()
+            .catch { error ->
+                logIfNotCancelled(error, adminUid, OperationType.GET, "gameSettings/spin")
+                throw error
+            }
+        val scratchFlow = db.collection("gameSettings").document("scratch")
+            .snapshots()
+            .catch { error ->
+                logIfNotCancelled(error, adminUid, OperationType.GET, "gameSettings/scratch")
+                throw error
+            }
+        val dailyFlow = db.collection("gameSettings").document("dailyReward")
+            .snapshots()
+            .catch { error ->
+                logIfNotCancelled(error, adminUid, OperationType.GET, "gameSettings/dailyReward")
+                throw error
+            }
+        val legacyFlow = db.collection("app_config").document("rewards")
+            .snapshots()
+            .catch { error ->
+                logIfNotCancelled(error, adminUid, OperationType.GET, "app_config/rewards")
+                throw error
+            }
+
+        emitAll(
+            kotlinx.coroutines.flow.combine(legacyFlow, spinFlow, scratchFlow, dailyFlow) {
+                legacySnap, spinSnap, scratchSnap, dailySnap ->
+                var merged = if (legacySnap.exists()) {
+                    legacySnap.toAdminRewardsConfigSafe()
+                } else {
+                    AdminRewardsConfig()
+                }
+                if (spinSnap.exists()) {
+                    merged = mergeAdminSpinDoc(merged, spinSnap)
+                }
+                if (scratchSnap.exists()) {
+                    merged = mergeAdminScratchDoc(merged, scratchSnap)
+                }
+                if (dailySnap.exists()) {
+                    merged = mergeAdminDailyDoc(merged, dailySnap)
+                }
+                merged
+            }.catch { error ->
+                logIfNotCancelled(error, adminUid, OperationType.GET, "gameSettings")
+                emit(AdminRewardsConfig())
+            }
+        )
+    }
+
+    private fun logIfNotCancelled(
+        error: Throwable,
+        adminUid: String,
+        op: OperationType,
+        path: String
+    ) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val toLog = firestoreError ?: (error as? Exception)
+        if (toLog != null && auth.currentUser?.uid == adminUid) {
+            handleAdminFirestoreError(toLog, op, path)
+        }
+    }
+
+    suspend fun saveSpinGameSettings(
+        isEnabled: Boolean,
+        dailyFreeSpins: Long,
+        segments: List<AdminSpinSegment>,
+        currentConfig: AdminRewardsConfig
+    ): Result<AdminRewardsConfig> {
+        val path = "gameSettings/spin"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Admin session expired. Please sign in again."))
+            require(dailyFreeSpins in 0L..AdminRewardsConfig.MAX_DAILY_LIMIT) {
+                "Daily Free Spins must be between 0 and ${AdminRewardsConfig.MAX_DAILY_LIMIT}."
+            }
+            require(segments.size in 2..AdminRewardsConfig.MAX_SPIN_SEGMENTS) {
+                "Spin wheel must have between 2 and ${AdminRewardsConfig.MAX_SPIN_SEGMENTS} sections."
+            }
+            val cleanSegments = segments.mapIndexed { idx, seg ->
+                require(seg.coins in 1..AdminRewardsConfig.MAX_REWARD_COINS) {
+                    "Section #${idx + 1} coin reward must be between 1 and ${AdminRewardsConfig.MAX_REWARD_COINS}."
+                }
+                val hex = AdminRewardsConfig.normalizeHexColor(seg.colorHex)
+                    ?: throw IllegalArgumentException("Section #${idx + 1} has an invalid hex color (${seg.colorHex}).")
+                AdminSpinSegment(coins = seg.coins, colorHex = hex, enabled = seg.enabled)
+            }
+            val enabledSegments = cleanSegments.filter { it.enabled }
+            require(!isEnabled || enabledSegments.size >= 2) {
+                "Enable at least 2 spin wheel sections when Spin Game is enabled."
+            }
+
+            val spinDocRef = db.collection("gameSettings").document("spin")
+            val legacyRef = db.collection("app_config").document("rewards")
+
+            val spinPayload = mapOf(
+                "rewards" to cleanSegments.map { seg ->
+                    mapOf(
+                        "coins" to seg.coins.toLong(),
+                        "colorHex" to seg.colorHex,
+                        "enabled" to seg.enabled
+                    )
+                },
+                "dailyFreeSpins" to dailyFreeSpins,
+                "isEnabled" to isEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val legacySegments = if (enabledSegments.size >= 2) enabledSegments else cleanSegments
+            val legacyPayload = mapOf(
+                "spinDailyLimit" to if (isEnabled) dailyFreeSpins else 0L,
+                "spinValues" to legacySegments.map { it.coins.toLong() },
+                "spinColors" to legacySegments.map { it.colorHex },
+                "scratchDailyLimit" to if (currentConfig.scratchEnabled) currentConfig.scratchDailyLimit else 0L,
+                "scratchRewards" to currentConfig.toScratchRewardItems()
+                    .let { list -> list.filter { it.enabled }.ifEmpty { list } }
+                    .map { it.coins.toLong() },
+                "dailyRewards" to currentConfig.toDailyRewardList().map { it.toLong() },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.batch()
+                .set(spinDocRef, spinPayload)
+                .set(legacyRef, legacyPayload)
+                .commit()
+                .await()
+
+            val verifiedSnap = spinDocRef.get(Source.SERVER).await()
+            if (!verifiedSnap.exists()) {
+                throw IllegalStateException("Firebase verification failed: gameSettings/spin missing after save.")
+            }
+            Result.success(mergeAdminSpinDoc(currentConfig, verifiedSnap))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleAdminFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveScratchGameSettings(
+        isEnabled: Boolean,
+        dailyFreeScratch: Long,
+        rewardItems: List<AdminScratchRewardItem>,
+        currentConfig: AdminRewardsConfig
+    ): Result<AdminRewardsConfig> {
+        val path = "gameSettings/scratch"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Admin session expired. Please sign in again."))
+            require(dailyFreeScratch in 0L..AdminRewardsConfig.MAX_DAILY_LIMIT) {
+                "Daily Free Scratch Cards must be between 0 and ${AdminRewardsConfig.MAX_DAILY_LIMIT}."
+            }
+            require(rewardItems.size in 1..AdminRewardsConfig.MAX_SCRATCH_REWARDS) {
+                "Add between 1 and ${AdminRewardsConfig.MAX_SCRATCH_REWARDS} scratch card rewards."
+            }
+            val cleanItems = rewardItems.mapIndexed { idx, item ->
+                require(item.coins in 1..AdminRewardsConfig.MAX_REWARD_COINS) {
+                    "Scratch reward #${idx + 1} must be between 1 and ${AdminRewardsConfig.MAX_REWARD_COINS}."
+                }
+                AdminScratchRewardItem(coins = item.coins, enabled = item.enabled)
+            }
+            val enabledItems = cleanItems.filter { it.enabled }
+            require(!isEnabled || enabledItems.isNotEmpty()) {
+                "Enable at least 1 scratch card reward when Scratch Card is enabled."
+            }
+
+            val scratchDocRef = db.collection("gameSettings").document("scratch")
+            val legacyRef = db.collection("app_config").document("rewards")
+
+            val scratchPayload = mapOf(
+                "rewards" to cleanItems.map { item ->
+                    mapOf(
+                        "coins" to item.coins.toLong(),
+                        "enabled" to item.enabled
+                    )
+                },
+                "dailyFreeScratch" to dailyFreeScratch,
+                "isEnabled" to isEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val currentSpin = currentConfig.toSpinSegments()
+                .let { list -> list.filter { it.enabled }.takeIf { it.size >= 2 } ?: list }
+            val legacyPayload = mapOf(
+                "spinDailyLimit" to if (currentConfig.spinEnabled) currentConfig.spinDailyLimit else 0L,
+                "spinValues" to currentSpin.map { it.coins.toLong() },
+                "spinColors" to currentSpin.map { it.colorHex },
+                "scratchDailyLimit" to if (isEnabled) dailyFreeScratch else 0L,
+                "scratchRewards" to (enabledItems.ifEmpty { cleanItems }).map { it.coins.toLong() },
+                "dailyRewards" to currentConfig.toDailyRewardList().map { it.toLong() },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.batch()
+                .set(scratchDocRef, scratchPayload)
+                .set(legacyRef, legacyPayload)
+                .commit()
+                .await()
+
+            val verifiedSnap = scratchDocRef.get(Source.SERVER).await()
+            if (!verifiedSnap.exists()) {
+                throw IllegalStateException("Firebase verification failed: gameSettings/scratch missing after save.")
+            }
+            Result.success(mergeAdminScratchDoc(currentConfig, verifiedSnap))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleAdminFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveDailyRewardSettings(
+        isEnabled: Boolean,
+        dailyRewards: List<Int>,
+        currentConfig: AdminRewardsConfig
+    ): Result<AdminRewardsConfig> {
+        val path = "gameSettings/dailyReward"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Admin session expired. Please sign in again."))
+            require(dailyRewards.size == AdminRewardsConfig.DAILY_REWARD_DAYS) {
+                "Provide coin values for all 7 daily reward days."
+            }
+            val cleanDaily = dailyRewards.mapIndexed { idx, coins ->
+                require(coins in 1..AdminRewardsConfig.MAX_REWARD_COINS) {
+                    "Day ${idx + 1} reward must be between 1 and ${AdminRewardsConfig.MAX_REWARD_COINS}."
+                }
+                coins.toLong()
+            }
+
+            val dailyDocRef = db.collection("gameSettings").document("dailyReward")
+            val legacyRef = db.collection("app_config").document("rewards")
+
+            val dailyPayload = mapOf(
+                "day1" to cleanDaily[0],
+                "day2" to cleanDaily[1],
+                "day3" to cleanDaily[2],
+                "day4" to cleanDaily[3],
+                "day5" to cleanDaily[4],
+                "day6" to cleanDaily[5],
+                "day7" to cleanDaily[6],
+                "isEnabled" to isEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val currentSpin = currentConfig.toSpinSegments()
+                .let { list -> list.filter { it.enabled }.takeIf { it.size >= 2 } ?: list }
+            val currentScratch = currentConfig.toScratchRewardItems()
+                .let { list -> list.filter { it.enabled }.ifEmpty { list } }
+            val legacyPayload = mapOf(
+                "spinDailyLimit" to if (currentConfig.spinEnabled) currentConfig.spinDailyLimit else 0L,
+                "spinValues" to currentSpin.map { it.coins.toLong() },
+                "spinColors" to currentSpin.map { it.colorHex },
+                "scratchDailyLimit" to if (currentConfig.scratchEnabled) currentConfig.scratchDailyLimit else 0L,
+                "scratchRewards" to currentScratch.map { it.coins.toLong() },
+                "dailyRewards" to cleanDaily,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.batch()
+                .set(dailyDocRef, dailyPayload)
+                .set(legacyRef, legacyPayload)
+                .commit()
+                .await()
+
+            val verifiedSnap = dailyDocRef.get(Source.SERVER).await()
+            if (!verifiedSnap.exists()) {
+                throw IllegalStateException("Firebase verification failed: gameSettings/dailyReward missing after save.")
+            }
+            Result.success(mergeAdminDailyDoc(currentConfig, verifiedSnap))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleAdminFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun mergeAdminSpinDoc(base: AdminRewardsConfig, snap: DocumentSnapshot): AdminRewardsConfig {
+        val dailyFreeSpins = (snap.getLong("dailyFreeSpins") ?: base.spinDailyLimit)
+            .coerceIn(0L, AdminRewardsConfig.MAX_DAILY_LIMIT)
+        val isEnabled = snap.getBoolean("isEnabled") ?: true
+        val rawRewards = (snap.get("rewards") as? List<*>)
+            ?.mapIndexedNotNull { idx, item ->
+                val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+                val coins = (map["coins"] as? Number)?.toInt()
+                    ?.takeIf { it in 1..AdminRewardsConfig.MAX_REWARD_COINS }
+                    ?: return@mapIndexedNotNull null
+                val hex = AdminRewardsConfig.normalizeHexColor(map["colorHex"] as? String ?: "")
+                    ?: AdminRewardsConfig.DEFAULT_SPIN_COLORS[idx % AdminRewardsConfig.DEFAULT_SPIN_COLORS.size]
+                val enabled = (map["enabled"] as? Boolean) ?: true
+                AdminSpinSegment(coins = coins, colorHex = hex, enabled = enabled)
+            }
+            ?.take(AdminRewardsConfig.MAX_SPIN_SEGMENTS)
+            .orEmpty()
+        val segments = if (rawRewards.size >= 2) rawRewards else base.toSpinSegments()
+        return base.copy(
+            spinEnabled = isEnabled,
+            spinDailyLimit = dailyFreeSpins,
+            spinSegmentsList = segments,
+            spinValues = segments.map { it.coins.toLong() },
+            spinColors = segments.map { it.colorHex },
+            spinUpdatedAt = snap.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun mergeAdminScratchDoc(base: AdminRewardsConfig, snap: DocumentSnapshot): AdminRewardsConfig {
+        val dailyFreeScratch = (snap.getLong("dailyFreeScratch") ?: base.scratchDailyLimit)
+            .coerceIn(0L, AdminRewardsConfig.MAX_DAILY_LIMIT)
+        val isEnabled = snap.getBoolean("isEnabled") ?: true
+        val rawItems = (snap.get("rewards") as? List<*>)
+            ?.mapNotNull { item ->
+                when (item) {
+                    is Map<*, *> -> {
+                        val coins = (item["coins"] as? Number)?.toInt()
+                            ?.takeIf { it in 1..AdminRewardsConfig.MAX_REWARD_COINS }
+                            ?: return@mapNotNull null
+                        val enabled = (item["enabled"] as? Boolean) ?: true
+                        AdminScratchRewardItem(coins = coins, enabled = enabled)
+                    }
+                    is Number -> {
+                        val coins = item.toInt()
+                            .takeIf { it in 1..AdminRewardsConfig.MAX_REWARD_COINS }
+                            ?: return@mapNotNull null
+                        AdminScratchRewardItem(coins = coins, enabled = true)
+                    }
+                    else -> null
+                }
+            }
+            ?.take(AdminRewardsConfig.MAX_SCRATCH_REWARDS)
+            .orEmpty()
+        val items = rawItems.ifEmpty { base.toScratchRewardItems() }
+        return base.copy(
+            scratchEnabled = isEnabled,
+            scratchDailyLimit = dailyFreeScratch,
+            scratchRewardItems = items,
+            scratchRewards = items.map { it.coins.toLong() },
+            scratchUpdatedAt = snap.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun mergeAdminDailyDoc(base: AdminRewardsConfig, snap: DocumentSnapshot): AdminRewardsConfig {
+        val isEnabled = snap.getBoolean("isEnabled") ?: true
+        val days = (1..AdminRewardsConfig.DAILY_REWARD_DAYS).map { day ->
+            snap.getLong("day$day")
+                ?.takeIf { it in 1L..AdminRewardsConfig.MAX_REWARD_COINS.toLong() }
+                ?: base.dailyRewards.getOrElse(day - 1) { AdminRewardsConfig.DEFAULT_DAILY_REWARDS[day - 1] }
+        }
+        return base.copy(
+            dailyRewardsEnabled = isEnabled,
+            dailyRewards = days,
+            dailyUpdatedAt = snap.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun DocumentSnapshot.toAdminRewardsConfigSafe(): AdminRewardsConfig {
+        val spinLimit = (getLong("spinDailyLimit") ?: AdminRewardsConfig.DEFAULT_SPIN_DAILY_LIMIT)
+            .coerceIn(0L, AdminRewardsConfig.MAX_DAILY_LIMIT)
+        val scratchLimit = (getLong("scratchDailyLimit") ?: AdminRewardsConfig.DEFAULT_SCRATCH_DAILY_LIMIT)
+            .coerceIn(0L, AdminRewardsConfig.MAX_DAILY_LIMIT)
+        val rawValues = (get("spinValues") as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong()?.takeIf { v -> v in 1L..AdminRewardsConfig.MAX_REWARD_COINS.toLong() } }
+            ?.take(AdminRewardsConfig.MAX_SPIN_SEGMENTS)
+            .orEmpty()
+        val rawColors = (get("spinColors") as? List<*>)
+            ?.mapIndexed { idx, item ->
+                AdminRewardsConfig.normalizeHexColor(item as? String ?: "")
+                    ?: AdminRewardsConfig.DEFAULT_SPIN_COLORS[idx % AdminRewardsConfig.DEFAULT_SPIN_COLORS.size]
+            }
+            ?.take(AdminRewardsConfig.MAX_SPIN_SEGMENTS)
+            .orEmpty()
+        val safeValues = if (rawValues.size >= 2) rawValues else AdminRewardsConfig.DEFAULT_SPIN_VALUES
+        val safeColors = if (rawValues.size >= 2) {
+            safeValues.indices.map { idx ->
+                rawColors.getOrNull(idx) ?: AdminRewardsConfig.DEFAULT_SPIN_COLORS[idx % AdminRewardsConfig.DEFAULT_SPIN_COLORS.size]
+            }
+        } else {
+            AdminRewardsConfig.DEFAULT_SPIN_COLORS
+        }
+        val safeSegments = safeValues.mapIndexed { idx, v ->
+            AdminSpinSegment(coins = v.toInt(), colorHex = safeColors[idx], enabled = true)
+        }
+        val rawScratch = (get("scratchRewards") as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong()?.takeIf { v -> v in 1L..AdminRewardsConfig.MAX_REWARD_COINS.toLong() } }
+            ?.take(AdminRewardsConfig.MAX_SCRATCH_REWARDS)
+            .orEmpty()
+        val safeScratch = if (rawScratch.isNotEmpty()) rawScratch else AdminRewardsConfig.DEFAULT_SCRATCH_REWARDS
+        val rawDaily = (get("dailyRewards") as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong()?.takeIf { v -> v in 1L..AdminRewardsConfig.MAX_REWARD_COINS.toLong() } }
+            ?.take(AdminRewardsConfig.DAILY_REWARD_DAYS)
+            .orEmpty()
+        val safeDaily = if (rawDaily.size == AdminRewardsConfig.DAILY_REWARD_DAYS) {
+            rawDaily
+        } else {
+            AdminRewardsConfig.DEFAULT_DAILY_REWARDS
+        }
+        return AdminRewardsConfig(
+            id = id,
+            spinEnabled = true,
+            spinDailyLimit = spinLimit,
+            spinSegmentsList = safeSegments,
+            spinValues = safeValues,
+            spinColors = safeColors,
+            scratchEnabled = true,
+            scratchDailyLimit = scratchLimit,
+            scratchRewardItems = safeScratch.map { AdminScratchRewardItem(it.toInt(), true) },
+            scratchRewards = safeScratch,
+            dailyRewardsEnabled = true,
+            dailyRewards = safeDaily,
+            updatedAt = getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
     fun observeAppUpdateRecord(adminUid: String): Flow<AdminAppUpdateRecord> = flow {
         val path = "app_config/app_update"
         emitAll(

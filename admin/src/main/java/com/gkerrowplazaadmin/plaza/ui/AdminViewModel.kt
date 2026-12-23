@@ -7,8 +7,12 @@ import com.gkerrowplazaadmin.plaza.data.AdminAnnouncementRecord
 import com.gkerrowplazaadmin.plaza.data.AdminAppSettings
 import com.gkerrowplazaadmin.plaza.data.AdminAppUpdateRecord
 import com.gkerrowplazaadmin.plaza.data.AdminBankAccountRecord
+import com.gkerrowplazaadmin.plaza.data.AdminGameSettingsSubScreen
 import com.gkerrowplazaadmin.plaza.data.AdminRepository
+import com.gkerrowplazaadmin.plaza.data.AdminRewardsConfig
+import com.gkerrowplazaadmin.plaza.data.AdminScratchRewardItem
 import com.gkerrowplazaadmin.plaza.data.AdminSection
+import com.gkerrowplazaadmin.plaza.data.AdminSpinSegment
 import com.gkerrowplazaadmin.plaza.data.AdminSupportChatRecord
 import com.gkerrowplazaadmin.plaza.data.AdminSupportMessageRecord
 import com.gkerrowplazaadmin.plaza.data.AdminUpdateDiagnostics
@@ -35,6 +39,8 @@ data class AdminUiState(
     val withdrawals: List<AdminWithdrawalRecord> = emptyList(),
     val adMobConfig: AdminAdMobConfig = AdminAdMobConfig(),
     val appSettings: AdminAppSettings = AdminAppSettings(),
+    val rewardsConfig: AdminRewardsConfig = AdminRewardsConfig(),
+    val gameSettingsSubScreen: AdminGameSettingsSubScreen = AdminGameSettingsSubScreen.HUB,
     val appUpdateRecord: AdminAppUpdateRecord = AdminAppUpdateRecord(),
     val updateDiagnostics: AdminUpdateDiagnostics = AdminUpdateDiagnostics(),
     val selectedUserDetailsId: String? = null,
@@ -170,6 +176,19 @@ class AdminViewModel(
             }
 
             launch {
+                repository.observeRewardsConfig(uid)
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                    }
+                    .collect { cfg ->
+                        _uiState.update { it.copy(rewardsConfig = cfg) }
+                    }
+            }
+
+            launch {
                 repository.observeAppUpdateRecord(uid)
                     .catch { error ->
                         val fsErr = generateSequence(error) { it.cause }
@@ -238,7 +257,16 @@ class AdminViewModel(
     fun onSelectSection(section: AdminSection) {
         onCloseUserDetails()
         onCloseUserChat()
-        _uiState.update { it.copy(activeSection = section) }
+        _uiState.update {
+            it.copy(
+                activeSection = section,
+                gameSettingsSubScreen = AdminGameSettingsSubScreen.HUB
+            )
+        }
+    }
+
+    fun onOpenGameSettingsSubScreen(subScreen: AdminGameSettingsSubScreen) {
+        _uiState.update { it.copy(gameSettingsSubScreen = subScreen) }
     }
 
     fun onOpenUserDetails(user: AdminUserRecord) {
@@ -284,6 +312,10 @@ class AdminViewModel(
 
     fun showToastMessage(message: String) {
         _uiState.update { it.copy(statusMessage = message, errorMessage = null) }
+    }
+
+    fun showErrorMessage(message: String) {
+        _uiState.update { it.copy(errorMessage = message, statusMessage = null) }
     }
 
     fun clearFeedback() {
@@ -406,6 +438,114 @@ class AdminViewModel(
     fun onSaveAppSettings(updated: AdminAppSettings) {
         runAction(successMsg = "App Settings saved live to User App!") {
             repository.saveAppSettings(updated)
+        }
+    }
+
+    fun onSaveSpinGameSettings(
+        isEnabled: Boolean,
+        dailyFreeSpins: Long,
+        segments: List<AdminSpinSegment>
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveSpinGameSettings(
+                isEnabled = isEnabled,
+                dailyFreeSpins = dailyFreeSpins,
+                segments = segments,
+                currentConfig = _uiState.value.rewardsConfig
+            )
+            result.fold(
+                onSuccess = { verified ->
+                    val enabledCount = verified.toSpinSegments().count { it.enabled }
+                    val stateText = if (verified.spinEnabled) "LIVE ($enabledCount active slices, ${verified.spinDailyLimit}/day)" else "PAUSED"
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            rewardsConfig = verified,
+                            statusMessage = "Spin Game Settings saved & verified! $stateText"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = err.message ?: "Failed to save Spin Game Settings"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onSaveScratchGameSettings(
+        isEnabled: Boolean,
+        dailyFreeScratch: Long,
+        rewardItems: List<AdminScratchRewardItem>
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveScratchGameSettings(
+                isEnabled = isEnabled,
+                dailyFreeScratch = dailyFreeScratch,
+                rewardItems = rewardItems,
+                currentConfig = _uiState.value.rewardsConfig
+            )
+            result.fold(
+                onSuccess = { verified ->
+                    val enabledCount = verified.toScratchRewardItems().count { it.enabled }
+                    val stateText = if (verified.scratchEnabled) "LIVE ($enabledCount active rewards, ${verified.scratchDailyLimit}/day)" else "PAUSED"
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            rewardsConfig = verified,
+                            statusMessage = "Scratch Card Settings saved & verified! $stateText"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = err.message ?: "Failed to save Scratch Card Settings"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onSaveDailyRewardSettings(
+        isEnabled: Boolean,
+        dailyRewards: List<Int>
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            val result = repository.saveDailyRewardSettings(
+                isEnabled = isEnabled,
+                dailyRewards = dailyRewards,
+                currentConfig = _uiState.value.rewardsConfig
+            )
+            result.fold(
+                onSuccess = { verified ->
+                    val stateText = if (verified.dailyRewardsEnabled) "LIVE (Days 1–7 updated)" else "PAUSED"
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            rewardsConfig = verified,
+                            statusMessage = "Daily Reward Settings saved & verified! $stateText"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = err.message ?: "Failed to save Daily Reward Settings"
+                        )
+                    }
+                }
+            )
         }
     }
 

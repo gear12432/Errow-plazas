@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gkerrowplazaadmin.plaza.data.AdminGameSettingsSubScreen
 import com.gkerrowplazaadmin.plaza.data.AdminSection
 import kotlinx.coroutines.launch
 
@@ -74,19 +78,26 @@ fun AdminAppShell(
         }
     }
 
+    val inGameSettingsSubScreen = uiState.activeSection == AdminSection.GAME_SETTINGS &&
+        uiState.gameSettingsSubScreen != AdminGameSettingsSubScreen.HUB
+
     BackHandler(
-        enabled = activeChatUserId != null || activeUserDetails != null || uiState.activeSection != AdminSection.DASHBOARD
+        enabled = activeChatUserId != null ||
+            activeUserDetails != null ||
+            inGameSettingsSubScreen ||
+            uiState.activeSection != AdminSection.DASHBOARD
     ) {
         when {
             activeChatUserId != null -> viewModel.onCloseUserChat()
             activeUserDetails != null -> viewModel.onCloseUserDetails()
+            inGameSettingsSubScreen -> viewModel.onOpenGameSettingsSubScreen(AdminGameSettingsSubScreen.HUB)
             else -> viewModel.onSelectSection(AdminSection.DASHBOARD)
         }
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = activeUserDetails == null && activeChatUserId == null,
+        gesturesEnabled = activeUserDetails == null && activeChatUserId == null && !inGameSettingsSubScreen,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = Color.White
@@ -111,52 +122,58 @@ fun AdminAppShell(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                val navItems = listOf(
-                    Triple(AdminSection.DASHBOARD, Icons.Rounded.Dashboard, "drawer_dashboard_item"),
-                    Triple(AdminSection.USERS, Icons.Rounded.Group, "drawer_users_item"),
-                    Triple(AdminSection.WITHDRAWALS, Icons.Rounded.CurrencyRupee, "drawer_withdrawals_item"),
-                    Triple(AdminSection.ADMOB, Icons.Rounded.Campaign, "drawer_admob_item"),
-                    Triple(AdminSection.NEWS, Icons.Rounded.Newspaper, "drawer_news_item"),
-                    Triple(AdminSection.CONTACT_US, Icons.Rounded.Email, "drawer_contact_us_item"),
-                    Triple(AdminSection.APP_UPDATE, Icons.Rounded.SystemUpdate, "drawer_app_update_item"),
-                    Triple(AdminSection.SETTINGS, Icons.Rounded.Settings, "drawer_settings_item")
-                )
-
-                navItems.forEach { (section, icon, tag) ->
-                    NavigationDrawerItem(
-                        icon = { Icon(icon, contentDescription = section.title) },
-                        label = { Text(section.title, fontWeight = FontWeight.Bold) },
-                        badge = {
-                            if (section == AdminSection.CONTACT_US && uiState.totalUnreadAdminChats > 0L) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFDC2626))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = uiState.totalUnreadAdminChats.toString(),
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                            }
-                        },
-                        selected = uiState.activeSection == section && activeUserDetails == null && activeChatUserId == null,
-                        onClick = {
-                            viewModel.onSelectSection(section)
-                            scope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 2.dp)
-                            .testTag(tag)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp)
+                ) {
+                    val navItems = listOf(
+                        Triple(AdminSection.DASHBOARD, Icons.Rounded.Dashboard, "drawer_dashboard_item"),
+                        Triple(AdminSection.USERS, Icons.Rounded.Group, "drawer_users_item"),
+                        Triple(AdminSection.WITHDRAWALS, Icons.Rounded.CurrencyRupee, "drawer_withdrawals_item"),
+                        Triple(AdminSection.ADMOB, Icons.Rounded.Campaign, "drawer_admob_item"),
+                        Triple(AdminSection.NEWS, Icons.Rounded.Newspaper, "drawer_news_item"),
+                        Triple(AdminSection.CONTACT_US, Icons.Rounded.Email, "drawer_contact_us_item"),
+                        Triple(AdminSection.APP_UPDATE, Icons.Rounded.SystemUpdate, "drawer_app_update_item"),
+                        Triple(AdminSection.SETTINGS, Icons.Rounded.Settings, "drawer_settings_item"),
+                        Triple(AdminSection.GAME_SETTINGS, Icons.Rounded.SportsEsports, "drawer_game_settings_item")
                     )
+
+                    navItems.forEach { (section, icon, tag) ->
+                        NavigationDrawerItem(
+                            icon = { Icon(icon, contentDescription = section.title) },
+                            label = { Text(section.title, fontWeight = FontWeight.Bold) },
+                            badge = {
+                                if (section == AdminSection.CONTACT_US && uiState.totalUnreadAdminChats > 0L) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFDC2626))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = uiState.totalUnreadAdminChats.toString(),
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            },
+                            selected = uiState.activeSection == section && activeUserDetails == null && activeChatUserId == null,
+                            onClick = {
+                                viewModel.onSelectSection(section)
+                                scope.launch { drawerState.close() }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 1.dp)
+                                .testTag(tag)
+                        )
+                    }
                 }
 
-                Spacer(Modifier.weight(1f))
                 HorizontalDivider()
                 NavigationDrawerItem(
                     icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sign Out", tint = Color(0xFFDC2626)) },
@@ -167,7 +184,7 @@ fun AdminAppShell(
                         onSignOut()
                     },
                     modifier = Modifier
-                        .padding(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("drawer_sign_out_item")
                 )
             }
@@ -183,6 +200,12 @@ fun AdminAppShell(
                             text = when {
                                 activeChatUserId != null -> uiState.selectedChatUserName.ifBlank { "Support Chat" }
                                 activeUserDetails != null -> "User Details"
+                                inGameSettingsSubScreen -> when (uiState.gameSettingsSubScreen) {
+                                    AdminGameSettingsSubScreen.SPIN -> "Spin Game Settings"
+                                    AdminGameSettingsSubScreen.SCRATCH -> "Scratch Card Settings"
+                                    AdminGameSettingsSubScreen.DAILY_REWARD -> "Daily Reward Settings"
+                                    AdminGameSettingsSubScreen.HUB -> uiState.activeSection.title
+                                }
                                 else -> uiState.activeSection.title
                             },
                             fontWeight = FontWeight.ExtraBold,
@@ -209,6 +232,17 @@ fun AdminAppShell(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Back to users",
+                                    tint = Color.White
+                                )
+                            }
+                        } else if (inGameSettingsSubScreen) {
+                            IconButton(
+                                onClick = { viewModel.onOpenGameSettingsSubScreen(AdminGameSettingsSubScreen.HUB) },
+                                modifier = Modifier.testTag("admin_game_settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to Game Settings",
                                     tint = Color.White
                                 )
                             }
@@ -330,6 +364,31 @@ fun AdminAppShell(
                             onOpenAppUpdate = { viewModel.onSelectSection(AdminSection.APP_UPDATE) },
                             onSave = viewModel::onSaveAppSettings
                         )
+
+                        AdminSection.GAME_SETTINGS -> when (uiState.gameSettingsSubScreen) {
+                            AdminGameSettingsSubScreen.HUB -> AdminGameSettingsHubScreen(
+                                config = uiState.rewardsConfig,
+                                onOpenSubScreen = viewModel::onOpenGameSettingsSubScreen
+                            )
+                            AdminGameSettingsSubScreen.SPIN -> AdminSpinGameSettingsScreen(
+                                config = uiState.rewardsConfig,
+                                isBusy = uiState.isBusy,
+                                onSave = viewModel::onSaveSpinGameSettings,
+                                onShowError = viewModel::showErrorMessage
+                            )
+                            AdminGameSettingsSubScreen.SCRATCH -> AdminScratchSettingsScreen(
+                                config = uiState.rewardsConfig,
+                                isBusy = uiState.isBusy,
+                                onSave = viewModel::onSaveScratchGameSettings,
+                                onShowError = viewModel::showErrorMessage
+                            )
+                            AdminGameSettingsSubScreen.DAILY_REWARD -> AdminDailyRewardSettingsScreen(
+                                config = uiState.rewardsConfig,
+                                isBusy = uiState.isBusy,
+                                onSave = viewModel::onSaveDailyRewardSettings,
+                                onShowError = viewModel::showErrorMessage
+                            )
+                        }
                     }
                 }
             }

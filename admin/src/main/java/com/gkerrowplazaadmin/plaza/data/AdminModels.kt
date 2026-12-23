@@ -227,6 +227,147 @@ data class AdminAnnouncementRecord(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+data class AdminSpinSegment(
+    val coins: Int,
+    val colorHex: String,
+    val enabled: Boolean = true
+)
+
+data class AdminScratchRewardItem(
+    val coins: Int,
+    val enabled: Boolean = true
+)
+
+enum class AdminGameSettingsSubScreen {
+    HUB,
+    SPIN,
+    SCRATCH,
+    DAILY_REWARD
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdminRewardsConfig(
+    @DocumentId val id: String = "rewards",
+    val spinEnabled: Boolean = true,
+    val spinDailyLimit: Long = DEFAULT_SPIN_DAILY_LIMIT,
+    val spinSegmentsList: List<AdminSpinSegment> = emptyList(),
+    val spinValues: List<Long> = DEFAULT_SPIN_VALUES,
+    val spinColors: List<String> = DEFAULT_SPIN_COLORS,
+    val scratchEnabled: Boolean = true,
+    val scratchDailyLimit: Long = DEFAULT_SCRATCH_DAILY_LIMIT,
+    val scratchRewardItems: List<AdminScratchRewardItem> = emptyList(),
+    val scratchRewards: List<Long> = DEFAULT_SCRATCH_REWARDS,
+    val dailyRewardsEnabled: Boolean = true,
+    val dailyRewards: List<Long> = DEFAULT_DAILY_REWARDS,
+    val spinUpdatedAt: Timestamp? = null,
+    val scratchUpdatedAt: Timestamp? = null,
+    val dailyUpdatedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toSpinSegments(): List<AdminSpinSegment> {
+        if (spinSegmentsList.size >= 2) {
+            return spinSegmentsList.take(MAX_SPIN_SEGMENTS).mapIndexed { idx, seg ->
+                val hex = normalizeHexColor(seg.colorHex)
+                    ?: DEFAULT_SPIN_COLORS[idx % DEFAULT_SPIN_COLORS.size]
+                seg.copy(
+                    coins = seg.coins.coerceIn(1, MAX_REWARD_COINS),
+                    colorHex = hex
+                )
+            }
+        }
+        val count = minOf(spinValues.size, MAX_SPIN_SEGMENTS)
+        val parsed = (0 until count).mapNotNull { idx ->
+            val coins = spinValues[idx].toInt()
+            if (coins !in 1..MAX_REWARD_COINS) return@mapNotNull null
+            val hex = normalizeHexColor(spinColors.getOrNull(idx).orEmpty())
+                ?: DEFAULT_SPIN_COLORS[idx % DEFAULT_SPIN_COLORS.size]
+            AdminSpinSegment(coins = coins, colorHex = hex, enabled = true)
+        }
+        return if (parsed.size >= 2) parsed else DEFAULT_SPIN_SEGMENTS
+    }
+
+    fun toScratchRewardItems(): List<AdminScratchRewardItem> {
+        if (scratchRewardItems.isNotEmpty()) {
+            return scratchRewardItems
+                .take(MAX_SCRATCH_REWARDS)
+                .filter { it.coins in 1..MAX_REWARD_COINS }
+                .ifEmpty { DEFAULT_SCRATCH_REWARDS.map { AdminScratchRewardItem(it.toInt(), true) } }
+        }
+        return toScratchRewardList().map { AdminScratchRewardItem(coins = it, enabled = true) }
+    }
+
+    fun toScratchRewardList(): List<Int> {
+        val parsed = scratchRewards
+            .take(MAX_SCRATCH_REWARDS)
+            .mapNotNull { value -> value.toInt().takeIf { it in 1..MAX_REWARD_COINS } }
+        return if (parsed.isNotEmpty()) parsed else DEFAULT_SCRATCH_REWARDS.map { it.toInt() }
+    }
+
+    fun toDailyRewardList(): List<Int> {
+        val parsed = dailyRewards
+            .take(DAILY_REWARD_DAYS)
+            .mapNotNull { value -> value.toInt().takeIf { it in 1..MAX_REWARD_COINS } }
+        return if (parsed.size == DAILY_REWARD_DAYS) parsed else DEFAULT_DAILY_REWARDS.map { it.toInt() }
+    }
+
+    companion object {
+        const val DEFAULT_SPIN_DAILY_LIMIT = 3L
+        const val DEFAULT_SCRATCH_DAILY_LIMIT = 3L
+        const val MAX_DAILY_LIMIT = 100L
+        const val MAX_SPIN_SEGMENTS = 12
+        const val MAX_SCRATCH_REWARDS = 20
+        const val DAILY_REWARD_DAYS = 7
+        const val MAX_REWARD_COINS = 10000
+
+        private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
+
+        val PRESET_COLORS = listOf(
+            "#0E74E7",
+            "#F59E0B",
+            "#10B981",
+            "#8B5CF6",
+            "#EF4444",
+            "#F97316",
+            "#06B6D4",
+            "#EC4899",
+            "#14B8A6",
+            "#6366F1",
+            "#84CC16",
+            "#0F172A"
+        )
+
+        val DEFAULT_SPIN_VALUES = listOf(10L, 20L, 30L, 50L, 75L, 100L, 15L, 40L)
+        val DEFAULT_SPIN_COLORS = listOf(
+            "#0E74E7",
+            "#F59E0B",
+            "#10B981",
+            "#8B5CF6",
+            "#EF4444",
+            "#F97316",
+            "#06B6D4",
+            "#EC4899"
+        )
+        val DEFAULT_SCRATCH_REWARDS = listOf(15L, 25L, 35L, 50L, 75L, 100L)
+        val DEFAULT_DAILY_REWARDS = listOf(25L, 40L, 60L, 80L, 100L, 130L, 200L)
+        val DEFAULT_SPIN_SEGMENTS = DEFAULT_SPIN_VALUES.mapIndexed { idx, v ->
+            AdminSpinSegment(coins = v.toInt(), colorHex = DEFAULT_SPIN_COLORS[idx], enabled = true)
+        }
+
+        fun normalizeHexColor(raw: String): String? {
+            val trimmed = raw.trim().uppercase()
+            val withHash = if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+            return withHash.takeIf { HEX_COLOR_REGEX.matches(it) }
+        }
+
+        fun parseHexColorArgb(raw: String, fallbackArgb: Long = 0xFF0E74E7L): Long {
+            val normalized = normalizeHexColor(raw) ?: return fallbackArgb
+            val rgb = normalized.removePrefix("#").toLongOrNull(16) ?: return fallbackArgb
+            return 0xFF000000L or rgb
+        }
+    }
+}
+
 enum class AdminSection(val title: String) {
     DASHBOARD("Dashboard"),
     USERS("User Management"),
@@ -235,5 +376,7 @@ enum class AdminSection(val title: String) {
     NEWS("News & Updates"),
     CONTACT_US("Contact Us"),
     APP_UPDATE("App Update"),
-    SETTINGS("Settings")
+    SETTINGS("Settings"),
+    GAME_SETTINGS("Game Settings")
 }
+

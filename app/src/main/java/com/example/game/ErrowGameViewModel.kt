@@ -335,6 +335,21 @@ class ErrowGameViewModel(
                     }
             }
 
+            // Observe live Admin Spin Wheel & Scratch Card rewards config (/app_config/rewards)
+            launch {
+                firestoreRepo.observeRewardsConfig()
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(com.example.firebase.RewardsConfigDoc())
+                    }
+                    .collect { cfg ->
+                        _uiState.update { it.copy(rewardsConfig = cfg) }
+                    }
+            }
+
             // Observe live Admin App Update document (/app_config/app_update)
             launch {
                 firestoreRepo.observePublishedAppUpdate()
@@ -1122,18 +1137,19 @@ class ErrowGameViewModel(
         soundManager.stopScratch()
     }
 
-    fun onClaimSpinWin(rewardCoins: Int) {
+    fun onClaimSpinWin(rewardCoins: Int, uniqueClaimId: String) {
         if (_uiState.value.isClaimingBonus) return
         soundManager.stopSpin()
         _uiState.update {
             it.copy(
                 isClaimingBonus = true,
+                lastBonusCoinsWon = null,
                 bonusFeedback = null,
                 bonusFeedbackIsError = false
             )
         }
         viewModelScope.launch {
-            firestoreRepo.claimSpinReward(rewardCoins).fold(
+            firestoreRepo.claimSpinReward(rewardCoins, uniqueClaimId).fold(
                 onSuccess = { coinsWon ->
                     soundManager.playCoinCredit()
                     _uiState.update {
@@ -1150,6 +1166,7 @@ class ErrowGameViewModel(
                     _uiState.update {
                         it.copy(
                             isClaimingBonus = false,
+                            lastBonusCoinsWon = null,
                             bonusFeedback = err.message ?: "Could not claim spin reward.",
                             bonusFeedbackIsError = true
                         )
@@ -1159,18 +1176,19 @@ class ErrowGameViewModel(
         }
     }
 
-    fun onClaimScratchWin(rewardCoins: Int) {
+    fun onClaimScratchWin(uniqueClaimId: String) {
         if (_uiState.value.isClaimingBonus) return
         soundManager.stopScratch()
         _uiState.update {
             it.copy(
                 isClaimingBonus = true,
+                lastBonusCoinsWon = null,
                 bonusFeedback = null,
                 bonusFeedbackIsError = false
             )
         }
         viewModelScope.launch {
-            firestoreRepo.claimScratchReward(rewardCoins).fold(
+            firestoreRepo.claimScratchReward(uniqueClaimId).fold(
                 onSuccess = { coinsWon ->
                     soundManager.playCoinCredit()
                     _uiState.update {
@@ -1187,6 +1205,7 @@ class ErrowGameViewModel(
                     _uiState.update {
                         it.copy(
                             isClaimingBonus = false,
+                            lastBonusCoinsWon = null,
                             bonusFeedback = err.message ?: "Could not claim scratch reward.",
                             bonusFeedbackIsError = true
                         )

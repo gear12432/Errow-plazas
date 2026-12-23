@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
@@ -61,37 +62,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ads.FixedSizeAdMobBanner
 import com.example.firebase.AdMobConfigDoc
+import com.example.firebase.RewardsConfigDoc
+import com.example.firebase.RewardsConfigMapper
+import com.example.firebase.SpinSegment
 import com.example.ui.components.CoinWalletHeaderPill
 import com.example.ui.theme.LocalPlazaPalette
 import kotlinx.coroutines.launch
+import java.util.UUID
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
-
-private val WHEEL_PRIZES = listOf(10, 20, 30, 50, 75, 100, 15, 40)
-private val WHEEL_COLORS = listOf(
-    Color(0xFF0E74E7),
-    Color(0xFFF59E0B),
-    Color(0xFF10B981),
-    Color(0xFF8B5CF6),
-    Color(0xFFEF4444),
-    Color(0xFFF97316),
-    Color(0xFF06B6D4),
-    Color(0xFFEC4899)
-)
 
 @Composable
 fun SpinWheelScreen(
     coinBalance: Int,
     remainingSpinsToday: Int,
+    dailySpinLimit: Int,
+    spinSegments: List<SpinSegment>,
     isClaiming: Boolean,
     feedbackMessage: String?,
     feedbackIsError: Boolean,
     adMobConfig: AdMobConfigDoc,
-    onClaimSpinWin: (Int) -> Unit,
+    onClaimSpinWin: (Int, String) -> Unit,
     onOpenWallet: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    isSpinEnabled: Boolean = true,
     onSpinStartSound: () -> Unit = {},
     onSpinStopSound: () -> Unit = {}
 ) {
@@ -99,6 +95,16 @@ fun SpinWheelScreen(
     val scope = rememberCoroutineScope()
     val rotationAnim = remember { Animatable(0f) }
     var isSpinning by remember { mutableStateOf(false) }
+
+    val effectiveSegments = remember(spinSegments) {
+        if (spinSegments.size >= 2) spinSegments else RewardsConfigDoc.DEFAULT_SPIN_SEGMENTS
+    }
+    val segmentColors = remember(effectiveSegments) {
+        effectiveSegments.map { seg ->
+            Color(RewardsConfigMapper.parseHexColorArgb(seg.colorHex))
+        }
+    }
+    val canSpin = isSpinEnabled && !isSpinning && !isClaiming && remainingSpinsToday > 0 && dailySpinLimit > 0
 
     DisposableEffect(Unit) {
         onDispose { onSpinStopSound() }
@@ -185,14 +191,15 @@ fun SpinWheelScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (remainingSpinsToday > 0) {
-                            "$remainingSpinsToday of 3 Free Spins Left Today"
-                        } else {
-                            "0 Spins Left Today • Come back tomorrow!"
+                        text = when {
+                            !isSpinEnabled || dailySpinLimit <= 0 -> "Spin Wheel Paused by Admin"
+                            remainingSpinsToday > 0 -> "$remainingSpinsToday of $dailySpinLimit Spins Left Today"
+                            else -> "Daily Spin Limit Reached. Come Back Tomorrow!"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF1E3A8A)
+                        color = Color(0xFF1E3A8A),
+                        textAlign = TextAlign.Center
                     )
                 }
 
@@ -217,7 +224,19 @@ fun SpinWheelScreen(
                         val diameter = size.minDimension
                         val radius = diameter / 2f - 10.dp.toPx()
                         val center = Offset(size.width / 2f, size.height / 2f)
-                        val sweep = 360f / WHEEL_PRIZES.size
+                        val count = effectiveSegments.size
+                        val sweep = 360f / count
+                        val valueTextSizePx = when {
+                            count >= 11 -> 11.dp.toPx()
+                            count >= 9 -> 13.dp.toPx()
+                            count <= 4 -> 18.dp.toPx()
+                            else -> 15.dp.toPx()
+                        }
+                        val subTextSizePx = when {
+                            count >= 11 -> 8.dp.toPx()
+                            count >= 9 -> 9.dp.toPx()
+                            else -> 10.dp.toPx()
+                        }
 
                         // Outer golden rim
                         drawCircle(
@@ -234,10 +253,12 @@ fun SpinWheelScreen(
 
                         // Rotating wheel sectors + text
                         rotate(degrees = rotationAnim.value, pivot = center) {
-                            for (i in WHEEL_PRIZES.indices) {
+                            for (i in effectiveSegments.indices) {
+                                val segment = effectiveSegments[i]
+                                val sliceColor = segmentColors[i]
                                 val startAngle = i * sweep - 90f - (sweep / 2f)
                                 drawArc(
-                                    color = WHEEL_COLORS[i % WHEEL_COLORS.size],
+                                    color = sliceColor,
                                     startAngle = startAngle,
                                     sweepAngle = sweep,
                                     useCenter = true,
@@ -260,14 +281,20 @@ fun SpinWheelScreen(
                                 val textDist = radius * 0.64f
                                 val tx = center.x + (textDist * cos(midRad)).toFloat()
                                 val ty = center.y + (textDist * sin(midRad)).toFloat()
+                                val textColor = if (sliceColor.luminance() > 0.62f) {
+                                    Color(0xFF0F172A).toArgb()
+                                } else {
+                                    Color.White.toArgb()
+                                }
 
-                                labelPaint.textSize = 15.dp.toPx()
+                                labelPaint.color = textColor
+                                labelPaint.textSize = valueTextSizePx
                                 drawContext.canvas.nativeCanvas.apply {
                                     save()
                                     rotate(midAngleDeg + 90f, tx, ty)
-                                    drawText("+${WHEEL_PRIZES[i]}", tx, ty, labelPaint)
-                                    labelPaint.textSize = 10.dp.toPx()
-                                    drawText("COINS", tx, ty + 13.dp.toPx(), labelPaint)
+                                    drawText("+${segment.coins}", tx, ty, labelPaint)
+                                    labelPaint.textSize = subTextSizePx
+                                    drawText("COINS", tx, ty + subTextSizePx + 2.dp.toPx(), labelPaint)
                                     restore()
                                 }
                             }
@@ -327,12 +354,14 @@ fun SpinWheelScreen(
 
                 Button(
                     onClick = {
-                        if (isSpinning || isClaiming || remainingSpinsToday <= 0) return@Button
+                        if (!canSpin) return@Button
                         isSpinning = true
                         onSpinStartSound()
-                        val targetIndex = Random.nextInt(WHEEL_PRIZES.size)
-                        val prizeCoins = WHEEL_PRIZES[targetIndex]
-                        val sweep = 360f / WHEEL_PRIZES.size
+                        val snapshotSegments = effectiveSegments
+                        val targetIndex = Random.nextInt(snapshotSegments.size)
+                        val prizeCoins = snapshotSegments[targetIndex].coins
+                        val claimId = "spin_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+                        val sweep = 360f / snapshotSegments.size
                         val desiredMod = (360f - (targetIndex * sweep)) % 360f
                         val currentMod = ((rotationAnim.value % 360f) + 360f) % 360f
                         val deltaMod = ((desiredMod - currentMod) + 360f) % 360f
@@ -348,10 +377,10 @@ fun SpinWheelScreen(
                             )
                             isSpinning = false
                             onSpinStopSound()
-                            onClaimSpinWin(prizeCoins)
+                            onClaimSpinWin(prizeCoins, claimId)
                         }
                     },
-                    enabled = !isSpinning && !isClaiming && remainingSpinsToday > 0,
+                    enabled = canSpin,
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF0E74E7),
@@ -368,7 +397,8 @@ fun SpinWheelScreen(
                         text = when {
                             isSpinning -> "Spinning..."
                             isClaiming -> "Crediting Coins..."
-                            remainingSpinsToday <= 0 -> "No Spins Left Today"
+                            !isSpinEnabled || dailySpinLimit <= 0 -> "Spin Paused by Admin"
+                            remainingSpinsToday <= 0 -> "Daily Spin Limit Reached. Come Back Tomorrow!"
                             else -> "SPIN & WIN COINS"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -381,3 +411,4 @@ fun SpinWheelScreen(
         }
     }
 }
+

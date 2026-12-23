@@ -1014,3 +1014,259 @@ test("Player profile avatar, stats, and achievements optional fields validate cl
     })
   );
 });
+
+test("Admin manages /app_config/rewards for dynamic Spin Wheel & Scratch Card; users can only read", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validRewardsDoc = {
+    spinDailyLimit: 5,
+    spinValues: [10, 25, 50, 100],
+    spinColors: ["#0E74E7", "#F59E0B", "#10B981", "#EF4444"],
+    scratchDailyLimit: 4,
+    scratchRewards: [20, 40, 80, 120],
+    dailyRewards: [30, 50, 70, 90, 120, 160, 250],
+    updatedAt: now,
+  };
+
+  // Unauthenticated cannot read or write; regular user cannot write
+  await assertFails(unauthDb.collection("app_config").doc("rewards").get());
+  await assertFails(unauthDb.collection("app_config").doc("rewards").set(validRewardsDoc));
+  await assertFails(aliceDb.collection("app_config").doc("rewards").set(validRewardsDoc));
+
+  // Admin writes valid config; signed-in user reads exact values
+  await assertSucceeds(adminDb.collection("app_config").doc("rewards").set(validRewardsDoc));
+  const snap = await assertSucceeds(aliceDb.collection("app_config").doc("rewards").get());
+  if (
+    snap.data().spinDailyLimit !== 5 ||
+    snap.data().scratchDailyLimit !== 4 ||
+    snap.data().spinValues.length !== 4 ||
+    snap.data().spinColors[0] !== "#0E74E7" ||
+    snap.data().scratchRewards[3] !== 120 ||
+    snap.data().dailyRewards.length !== 7 ||
+    snap.data().dailyRewards[6] !== 250
+  ) {
+    throw new Error("Expected exact saved rewards config fields on app_config/rewards");
+  }
+
+  // Invalid color hex, mismatched lengths, <2 spin slices, or dailyRewards length != 7 fail even for Admin
+  await assertFails(
+    adminDb.collection("app_config").doc("rewards").set({
+      ...validRewardsDoc,
+      spinColors: ["blue", "#F59E0B", "#10B981", "#EF4444"],
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("rewards").set({
+      ...validRewardsDoc,
+      spinValues: [10],
+      spinColors: ["#0E74E7"],
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("rewards").set({
+      ...validRewardsDoc,
+      spinColors: ["#0E74E7", "#F59E0B"],
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("rewards").set({
+      ...validRewardsDoc,
+      spinDailyLimit: 101,
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("rewards").set({
+      ...validRewardsDoc,
+      dailyRewards: [10, 20, 30],
+    })
+  );
+});
+
+test("Admin manages /gameSettings/{spin,scratch,dailyReward}; regular users read-only; unauth denied; delete denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validSpin = {
+    rewards: [
+      { coins: 10, colorHex: "#0E74E7", enabled: true },
+      { coins: 25, colorHex: "#F59E0B", enabled: false },
+      { coins: 50, colorHex: "#10B981", enabled: true },
+    ],
+    dailyFreeSpins: 4,
+    isEnabled: true,
+    updatedAt: now,
+  };
+  const validScratch = {
+    rewards: [
+      { coins: 15, enabled: true },
+      { coins: 50, enabled: false },
+      { coins: 100, enabled: true },
+    ],
+    dailyFreeScratch: 5,
+    isEnabled: true,
+    updatedAt: now,
+  };
+  const validDaily = {
+    day1: 25,
+    day2: 40,
+    day3: 60,
+    day4: 80,
+    day5: 100,
+    day6: 130,
+    day7: 250,
+    isEnabled: true,
+    updatedAt: now,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("gameSettings").doc("spin").get());
+  await assertFails(unauthDb.collection("gameSettings").doc("spin").set(validSpin));
+
+  // Regular user cannot write
+  await assertFails(aliceDb.collection("gameSettings").doc("spin").set(validSpin));
+  await assertFails(aliceDb.collection("gameSettings").doc("scratch").set(validScratch));
+  await assertFails(aliceDb.collection("gameSettings").doc("dailyReward").set(validDaily));
+
+  // Admin writes valid configs
+  await assertSucceeds(adminDb.collection("gameSettings").doc("spin").set(validSpin));
+  await assertSucceeds(adminDb.collection("gameSettings").doc("scratch").set(validScratch));
+  await assertSucceeds(adminDb.collection("gameSettings").doc("dailyReward").set(validDaily));
+
+  // Signed-in user can read all three
+  const spinSnap = await assertSucceeds(aliceDb.collection("gameSettings").doc("spin").get());
+  const scratchSnap = await assertSucceeds(aliceDb.collection("gameSettings").doc("scratch").get());
+  const dailySnap = await assertSucceeds(aliceDb.collection("gameSettings").doc("dailyReward").get());
+  if (
+    spinSnap.data().dailyFreeSpins !== 4 ||
+    scratchSnap.data().dailyFreeScratch !== 5 ||
+    dailySnap.data().day7 !== 250
+  ) {
+    throw new Error("Expected exact saved values in /gameSettings/*");
+  }
+
+  // Delete denied even for Admin; unknown settingId denied; invalid payloads denied
+  await assertFails(adminDb.collection("gameSettings").doc("spin").delete());
+  await assertFails(adminDb.collection("gameSettings").doc("unknown").set(validSpin));
+  await assertFails(
+    adminDb.collection("gameSettings").doc("spin").set({ ...validSpin, dailyFreeSpins: 101 })
+  );
+  await assertFails(
+    adminDb.collection("gameSettings").doc("dailyReward").set({ ...validDaily, day7: 0 })
+  );
+});
+
+test("/gameClaims enforces active user, uniqueClaimId match, immutability, replay block, and owner/admin read privacy", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validNewUser(ALICE_UID)));
+
+  const claimId = "spin_abc123def456";
+  const claimDoc = {
+    userId: ALICE_UID,
+    gameType: "SPIN",
+    rewardCoins: 50,
+    claimDate: "2026-12-23",
+    claimTimestamp: now,
+    status: "COMPLETED",
+    uniqueClaimId: claimId,
+  };
+
+  // Active owner creates claim receipt
+  await assertSucceeds(aliceDb.collection("gameClaims").doc(claimId).set(claimDoc));
+
+  // Replay/overwrite, update, and delete are all strictly denied
+  await assertFails(aliceDb.collection("gameClaims").doc(claimId).set(claimDoc));
+  await assertFails(aliceDb.collection("gameClaims").doc(claimId).update({ rewardCoins: 100 }));
+  await assertFails(aliceDb.collection("gameClaims").doc(claimId).delete());
+  await assertFails(adminDb.collection("gameClaims").doc(claimId).delete());
+
+  // Mismatched uniqueClaimId or spoofed userId denied
+  await assertFails(
+    aliceDb.collection("gameClaims").doc("spin_mismatch").set({
+      ...claimDoc,
+      uniqueClaimId: "spin_other",
+    })
+  );
+  await assertFails(
+    bobDb.collection("gameClaims").doc("spin_bob_spoof").set({
+      ...claimDoc,
+      uniqueClaimId: "spin_bob_spoof",
+    })
+  );
+
+  // Bob cannot read Alice's claim; Alice and Admin can
+  await assertFails(bobDb.collection("gameClaims").doc(claimId).get());
+  await assertSucceeds(aliceDb.collection("gameClaims").doc(claimId).get());
+  await assertSucceeds(adminDb.collection("gameClaims").doc(claimId).get());
+
+  // Blocked user cannot create new claims
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      accountStatus: "BLOCKED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("gameClaims").doc("daily_alice_2026-12-23").set({
+      ...claimDoc,
+      gameType: "DAILY_REWARD",
+      uniqueClaimId: "daily_alice_2026-12-23",
+    })
+  );
+});
+
+test("/walletTransactions enforces immutable global ledger, allowed types, and owner/admin privacy", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const txnId = "txn_spin_global_1";
+  const txnDoc = {
+    userId: ALICE_UID,
+    transactionType: "SPIN_REWARD",
+    amount: 50,
+    description: "Spin Wheel Win (+50 Coins)",
+    gameType: "SPIN",
+    transactionId: txnId,
+    timestamp: now,
+    status: "COMPLETED",
+  };
+
+  // Owner creates valid SPIN_REWARD entry
+  await assertSucceeds(aliceDb.collection("walletTransactions").doc(txnId).set(txnDoc));
+
+  // Duplicate overwrite, update, delete all fail
+  await assertFails(aliceDb.collection("walletTransactions").doc(txnId).set(txnDoc));
+  await assertFails(aliceDb.collection("walletTransactions").doc(txnId).update({ amount: 9999 }));
+  await assertFails(adminDb.collection("walletTransactions").doc(txnId).delete());
+
+  // Regular user cannot forge ADMIN_CREDIT or mismatched transactionId
+  await assertFails(
+    aliceDb.collection("walletTransactions").doc("txn_admin_spoof").set({
+      ...txnDoc,
+      transactionId: "txn_admin_spoof",
+      transactionType: "ADMIN_CREDIT",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("walletTransactions").doc("txn_id_mismatch").set({
+      ...txnDoc,
+      transactionId: "wrong_id",
+    })
+  );
+
+  // Privacy: Bob denied, Alice & Admin allowed
+  await assertFails(bobDb.collection("walletTransactions").doc(txnId).get());
+  await assertSucceeds(aliceDb.collection("walletTransactions").doc(txnId).get());
+  await assertSucceeds(adminDb.collection("walletTransactions").doc(txnId).get());
+});
+
