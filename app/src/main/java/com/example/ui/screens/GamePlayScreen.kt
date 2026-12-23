@@ -83,7 +83,7 @@ fun GamePlayScreen(
     BackHandler { onReturnHome() }
 
     val palette = LocalPlazaPalette.current
-    val remainingArrows = uiState.arrows.count { !it.isLaunching }
+    val remainingArrows = uiState.remainingArrowsInLevel
     val pendingLevel = if (!uiState.showRewardDialog) {
         uiState.pendingRewardLevel
             ?: uiState.rewardSummary?.takeIf { !it.isRewardClaimed }?.levelNumber
@@ -131,7 +131,11 @@ fun GamePlayScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "LVL ${uiState.level}",
+                        text = if (uiState.totalLayers > 1) {
+                            "LVL ${uiState.level} • W${uiState.currentLayer}/${uiState.totalLayers}"
+                        } else {
+                            "LVL ${uiState.level}"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.primaryBlue,
                         fontWeight = FontWeight.ExtraBold

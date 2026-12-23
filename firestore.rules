@@ -99,6 +99,13 @@ service cloud.firestore {
              (!('spinsUsedToday' in data) || (data.spinsUsedToday is int && data.spinsUsedToday >= 0 && data.spinsUsedToday <= 100)) &&
              (!('scratchDayKey' in data) || (data.scratchDayKey is string && data.scratchDayKey.size() <= 20)) &&
              (!('scratchesUsedToday' in data) || (data.scratchesUsedToday is int && data.scratchesUsedToday >= 0 && data.scratchesUsedToday <= 100)) &&
+             (!('avatarPreset' in data) || (data.avatarPreset is string && data.avatarPreset.size() <= 40)) &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 45000)) &&
+             (!('totalArrowsCompleted' in data) || (data.totalArrowsCompleted is int && data.totalArrowsCompleted >= 0 && data.totalArrowsCompleted <= 100000000)) &&
+             (!('totalGamesPlayed' in data) || (data.totalGamesPlayed is int && data.totalGamesPlayed >= 0 && data.totalGamesPlayed <= 10000000)) &&
+             (!('totalGamesWon' in data) || (data.totalGamesWon is int && data.totalGamesWon >= 0 && data.totalGamesWon <= 10000000)) &&
+             (!('totalPlayTimeSeconds' in data) || (data.totalPlayTimeSeconds is int && data.totalPlayTimeSeconds >= 0 && data.totalPlayTimeSeconds <= 100000000)) &&
+             (!('unlockedAchievements' in data) || (data.unlockedAchievements is list && data.unlockedAchievements.size() <= 50 && (data.unlockedAchievements.size() == 0 || data.unlockedAchievements[0] is string))) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -352,6 +359,9 @@ service cloud.firestore {
                            (!('referredBy' in existing()) || existing().referredBy == '' || incoming().referredBy == existing().referredBy) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName', 'email', 'deviceId',
+                             'avatarPreset', 'avatarBase64',
+                             'totalArrowsCompleted', 'totalGamesPlayed', 'totalGamesWon',
+                             'totalPlayTimeSeconds', 'unlockedAchievements',
                              'referralCode', 'referredBy', 'referredByCode',
                              'referralCount', 'referralEarningsCoins',
                              'lastDailyClaimDay', 'dailyStreakCount',

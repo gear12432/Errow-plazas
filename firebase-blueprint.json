@@ -32,6 +32,13 @@
         "spinsUsedToday": { "type": "integer" },
         "scratchDayKey": { "type": "string" },
         "scratchesUsedToday": { "type": "integer" },
+        "avatarPreset": { "type": "string" },
+        "avatarBase64": { "type": "string" },
+        "totalArrowsCompleted": { "type": "integer" },
+        "totalGamesPlayed": { "type": "integer" },
+        "totalGamesWon": { "type": "integer" },
+        "totalPlayTimeSeconds": { "type": "integer" },
+        "unlockedAchievements": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

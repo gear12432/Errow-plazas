@@ -7,14 +7,23 @@ import kotlin.random.Random
 
 data class LevelSpec(
     val level: Int,
-    val targetArrows: Int,
+    val totalArrows: Int,
+    val layerArrowCounts: List<Int>,
     val totalLayers: Int,
     val maxLives: Int,
     val difficulty: DifficultyTier,
     val shape: MazeShape,
     val maxSnakeLength: Int,
     val turnProbability: Float
-)
+) {
+    /** Backward-compatible wave arrow target for Layer 1 */
+    val targetArrows: Int get() = layerArrowCounts.firstOrNull() ?: totalArrows
+
+    fun arrowsForLayer(layerIndex1Based: Int): Int {
+        val idx = (layerIndex1Based - 1).coerceIn(0, (layerArrowCounts.size - 1).coerceAtLeast(0))
+        return layerArrowCounts.getOrElse(idx) { targetArrows }
+    }
+}
 
 data class GeneratedLayer(
     val rows: Int,
@@ -26,30 +35,43 @@ data class GeneratedLayer(
 
 object LevelGenerator {
 
+    const val STARTING_LEVEL_ARROWS = 150
+    const val ARROWS_ADDED_PER_LEVEL = 100
+
     /**
-     * Progressive arrow count scaling:
-     * Starts at 15 arrows on Level 1, adds +5 arrows every level through the full 11-shape cycle,
-     * and scales smoothly up to dense Advanced levels while keeping mobile tap targets crisp.
+     * Exact unlimited automatic level progression formula:
+     * Arrows Required = 150 + ((Current Level - 1) * 100)
+     * Level 1 = 150, Level 2 = 250, Level 3 = 350, Level 10 = 1050, Level 100 = 10050...
      */
-    fun targetArrowsForLevel(level: Int): Int {
-        val safeLevel = level.coerceAtLeast(1)
-        val linear = 15 + (safeLevel - 1) * 5
-        return linear.coerceAtMost(75)
+    fun totalArrowsForLevel(level: Int): Int {
+        val safeLevel = level.coerceAtLeast(1).toLong()
+        val computed = STARTING_LEVEL_ARROWS.toLong() + (safeLevel - 1L) * ARROWS_ADDED_PER_LEVEL.toLong()
+        return computed.coerceIn(STARTING_LEVEL_ARROWS.toLong(), Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /** Alias kept for callers that query arrow count for a level */
+    fun targetArrowsForLevel(level: Int): Int = totalArrowsForLevel(level)
+
+    /**
+     * Splits `totalArrowsForLevel(level)` evenly across crisp, mobile-friendly playable waves
+     * so every single arrow stays large, legible, and 100% solvable while their sum matches
+     * the exact formula value (e.g., L1 -> 5x30 = 150, L2 -> 7 waves summing to 250, L10 -> 21x50 = 1050).
+     */
+    fun layerArrowCountsForLevel(level: Int): List<Int> {
+        val total = totalArrowsForLevel(level)
+        val maxPerWave = if (total <= 150) 30 else 50
+        val waveCount = ((total + maxPerWave - 1) / maxPerWave).coerceAtLeast(1)
+        val base = total / waveCount
+        val rem = total % waveCount
+        return List(waveCount) { idx -> base + if (idx < rem) 1 else 0 }
     }
 
     fun specForLevel(level: Int): LevelSpec {
         val safeLevel = level.coerceAtLeast(1)
         val shape = MazeShape.forLevel(safeLevel)
         val difficulty = DifficultyTier.forLevel(safeLevel)
-        val targetArrows = targetArrowsForLevel(safeLevel)
-
-        val totalLayers = when (difficulty) {
-            DifficultyTier.EASY -> 2
-            DifficultyTier.MEDIUM -> 2
-            DifficultyTier.HARD -> 3
-            DifficultyTier.VERY_HARD -> 3
-            DifficultyTier.ADVANCED -> 3
-        }
+        val totalArrows = totalArrowsForLevel(safeLevel)
+        val layerCounts = layerArrowCountsForLevel(safeLevel)
 
         val maxLen = when (difficulty) {
             DifficultyTier.EASY -> 6
@@ -69,8 +91,9 @@ object LevelGenerator {
 
         return LevelSpec(
             level = safeLevel,
-            targetArrows = targetArrows,
-            totalLayers = totalLayers,
+            totalArrows = totalArrows,
+            layerArrowCounts = layerCounts,
+            totalLayers = layerCounts.size,
             maxLives = 3,
             difficulty = difficulty,
             shape = shape,
@@ -91,7 +114,7 @@ object LevelGenerator {
         random: Random = Random.Default
     ): GeneratedLayer {
         val shape = spec.shape
-        val targetCount = spec.targetArrows
+        val targetCount = spec.arrowsForLayer(layerIndex)
         val baseDim = computeInitialGridDim(targetCount, shape)
 
         // Attempt clean packing inside the exact shape; expand grid resolution gently if shape is tight (e.g., Star/Triangle)
@@ -120,14 +143,37 @@ object LevelGenerator {
             }
         }
 
-        // Guaranteed roomy fallback strictly inside the SAME shape (never breaks the level's board shape!)
-        val fallbackDim = baseDim + 12
-        val maskCells = buildStrictShapeMask(fallbackDim, shape)
-        val placed = packExactSolvableSnakes(
+        // Guaranteed roomy fallback strictly inside the SAME shape (steps up resolution so count is exact)
+        var fallbackDim = baseDim + 12
+        repeat(4) {
+            val maskCells = buildStrictShapeMask(fallbackDim, shape)
+            val placed = packExactSolvableSnakes(
+                gridDim = fallbackDim,
+                maskCells = maskCells,
+                targetCount = targetCount,
+                maxSnakeLen = 2,
+                turnProbability = spec.turnProbability,
+                idSeed = idSeed,
+                random = random
+            )
+            if (placed.size == targetCount || fallbackDim >= 44) {
+                return GeneratedLayer(
+                    rows = fallbackDim,
+                    cols = fallbackDim,
+                    shape = shape,
+                    maskCells = maskCells,
+                    arrows = placed
+                )
+            }
+            fallbackDim += 4
+        }
+
+        val finalMask = buildStrictShapeMask(fallbackDim, shape)
+        val finalPlaced = packExactSolvableSnakes(
             gridDim = fallbackDim,
-            maskCells = maskCells,
+            maskCells = finalMask,
             targetCount = targetCount,
-            maxSnakeLen = 3,
+            maxSnakeLen = 2,
             turnProbability = spec.turnProbability,
             idSeed = idSeed,
             random = random
@@ -136,8 +182,8 @@ object LevelGenerator {
             rows = fallbackDim,
             cols = fallbackDim,
             shape = shape,
-            maskCells = maskCells,
-            arrows = placed
+            maskCells = finalMask,
+            arrows = finalPlaced
         )
     }
 

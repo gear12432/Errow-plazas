@@ -39,6 +39,13 @@ data class UserAccountDoc(
     val spinsUsedToday: Long = 0L,
     val scratchDayKey: String = "",
     val scratchesUsedToday: Long = 0L,
+    val avatarPreset: String = "DEFAULT",
+    val avatarBase64: String = "",
+    val totalArrowsCompleted: Long = 0L,
+    val totalGamesPlayed: Long = 0L,
+    val totalGamesWon: Long = 0L,
+    val totalPlayTimeSeconds: Long = 0L,
+    val unlockedAchievements: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

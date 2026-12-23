@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ads.AdMobManager
+import com.example.audio.BackgroundMusicManager
+import com.example.audio.HapticFeedbackHelper
 import com.example.audio.SoundEffectsManager
 import com.example.data.ClaimRewardResult
 import com.example.data.GamePreferencesRepository
@@ -47,6 +49,8 @@ class ErrowGameViewModel(
     private val appCtx: Context = appContext.applicationContext
     private val initialInstalledVersion = AppUpdateEvaluator.readInstalledAppVersion(appCtx)
     private val soundManager = SoundEffectsManager(appCtx)
+    private val musicManager = BackgroundMusicManager()
+    private val hapticHelper = HapticFeedbackHelper(appCtx)
     private val userId: String = currentUser.uid
 
     private val _uiState = MutableStateFlow(
@@ -74,21 +78,66 @@ class ErrowGameViewModel(
     private var lastTappedArrowId = -1L
     private var blockedGuardUntilMs = 0L
     private var lastSyncedLeaderboardKey = ""
+    private var unsyncedPlayTimeSeconds = 0L
 
     init {
         // 0. Ensure installed Android package version & fresh server check run at startup
         refreshAppUpdateState()
-        // 1. Local preferences (sound & theme)
+        // 1. Local preferences (sound, music, vibration, theme, cached profile stats)
         viewModelScope.launch {
             localPrefs.ensureUserInitialized()
             localPrefs.profileFlow.collect { profile ->
                 soundManager.setEnabled(profile.soundEnabled)
+                musicManager.setEnabled(profile.musicEnabled)
+                hapticHelper.setEnabled(profile.vibrationEnabled)
                 _uiState.update { state ->
                     state.copy(
                         soundEnabled = profile.soundEnabled,
-                        themeOption = profile.themeOption
+                        musicEnabled = profile.musicEnabled,
+                        vibrationEnabled = profile.vibrationEnabled,
+                        themeOption = profile.themeOption,
+                        userDisplayName = state.userDisplayName.ifBlank { profile.displayName },
+                        avatarPreset = if (profile.avatarPreset.isNotBlank() && state.avatarPreset == "DEFAULT") {
+                            profile.avatarPreset
+                        } else state.avatarPreset,
+                        avatarBase64 = state.avatarBase64.ifBlank { profile.avatarBase64 },
+                        totalArrowsCompleted = maxOf(state.totalArrowsCompleted, profile.totalArrowsCompleted),
+                        totalGamesPlayed = maxOf(state.totalGamesPlayed, profile.totalGamesPlayed),
+                        totalGamesWon = maxOf(state.totalGamesWon, profile.totalGamesWon),
+                        totalPlayTimeSeconds = maxOf(state.totalPlayTimeSeconds, profile.totalPlayTimeSeconds),
+                        unlockedAchievements = state.unlockedAchievements + profile.unlockedAchievements
                     )
                 }
+            }
+        }
+
+        // 1b. Keep ambient background music & active play-time counter synced with gameplay state
+        viewModelScope.launch {
+            var lastWasPlaying = false
+            while (true) {
+                delay(1_000L)
+                val state = _uiState.value
+                val inPlayingScreen = state.screen == GameScreen.PLAYING
+                musicManager.setInGame(inPlayingScreen)
+                val isActivelyPlaying = inPlayingScreen && state.status == GameStatus.ACTIVE
+                if (isActivelyPlaying) {
+                    unsyncedPlayTimeSeconds += 1L
+                    _uiState.update { it.copy(totalPlayTimeSeconds = it.totalPlayTimeSeconds + 1L) }
+                    if (unsyncedPlayTimeSeconds >= 30L) {
+                        val delta = unsyncedPlayTimeSeconds
+                        unsyncedPlayTimeSeconds = 0L
+                        launch {
+                            firestoreRepo.recordPlayTimeDelta(delta)
+                        }
+                    }
+                } else if (lastWasPlaying && unsyncedPlayTimeSeconds > 0L) {
+                    val delta = unsyncedPlayTimeSeconds
+                    unsyncedPlayTimeSeconds = 0L
+                    launch {
+                        firestoreRepo.recordPlayTimeDelta(delta)
+                    }
+                }
+                lastWasPlaying = isActivelyPlaying
             }
         }
 
@@ -136,6 +185,30 @@ class ErrowGameViewModel(
                             val pendingLvl = doc.pendingRewardLevel.toInt().takeIf { it > 0 }
                             val claimedSet = doc.claimedLevelIds.toSet()
                             val completedSet = doc.completedLevelIds.toSet()
+                            val docAchievements = doc.unlockedAchievements.toSet()
+                            val computedNew = PlayerAchievements.newlyUnlockedIds(
+                                completedLevelsCount = completedSet.size,
+                                totalArrowsCompleted = doc.totalArrowsCompleted.toInt(),
+                                totalCoinsEarned = doc.totalCoinsEarned.toInt(),
+                                alreadyUnlockedIds = docAchievements
+                            )
+                            val mergedAchievements = docAchievements + computedNew
+                            if (computedNew.isNotEmpty() && doc.accountStatus == "ACTIVE") {
+                                launch {
+                                    firestoreRepo.syncUnlockedAchievements(mergedAchievements)
+                                }
+                            }
+                            launch {
+                                localPrefs.syncStatsCache(
+                                    currentLevel = doc.currentLevel.toInt().coerceAtLeast(1),
+                                    bestLevel = doc.bestLevel.toInt().coerceAtLeast(1),
+                                    totalArrowsCompleted = doc.totalArrowsCompleted.toInt(),
+                                    totalGamesPlayed = doc.totalGamesPlayed.toInt(),
+                                    totalGamesWon = doc.totalGamesWon.toInt(),
+                                    totalPlayTimeSeconds = doc.totalPlayTimeSeconds,
+                                    unlockedAchievements = mergedAchievements
+                                )
+                            }
                             _uiState.update { state ->
                                 val updatedSummary = state.rewardSummary?.let { summary ->
                                     val claimedNow = summary.levelId in claimedSet
@@ -144,7 +217,14 @@ class ErrowGameViewModel(
                                 state.copy(
                                     userEmail = doc.email.ifBlank { state.userEmail },
                                     userDisplayName = doc.displayName.ifBlank { state.userDisplayName },
+                                    avatarPreset = doc.avatarPreset.ifBlank { state.avatarPreset },
+                                    avatarBase64 = doc.avatarBase64,
                                     accountStatus = doc.accountStatus.ifBlank { "ACTIVE" },
+                                    totalArrowsCompleted = doc.totalArrowsCompleted.toInt().coerceAtLeast(0),
+                                    totalGamesPlayed = doc.totalGamesPlayed.toInt().coerceAtLeast(0),
+                                    totalGamesWon = doc.totalGamesWon.toInt().coerceAtLeast(0),
+                                    totalPlayTimeSeconds = maxOf(state.totalPlayTimeSeconds, doc.totalPlayTimeSeconds),
+                                    unlockedAchievements = mergedAchievements,
                                     referralCode = doc.referralCode.ifBlank { state.referralCode },
                                     referredByCode = doc.referredByCode.ifBlank { state.referredByCode },
                                     referralCount = maxOf(state.referralCount, doc.referralCount.toInt()),
@@ -471,10 +551,19 @@ class ErrowGameViewModel(
     fun onStartGame() {
         soundManager.playClick()
         val state = _uiState.value
-        if (state.arrows.isEmpty() || state.status == GameStatus.GAME_OVER || state.status == GameStatus.LEVEL_COMPLETE) {
+        val needsFreshBoard = state.arrows.isEmpty() || state.status == GameStatus.GAME_OVER || state.status == GameStatus.LEVEL_COMPLETE
+        if (needsFreshBoard) {
             prepareLevel(state.level, resetScreen = false)
         }
+        recordGamePlayedOnce()
         _uiState.update { it.copy(screen = GameScreen.PLAYING) }
+    }
+
+    private fun recordGamePlayedOnce() {
+        _uiState.update { it.copy(totalGamesPlayed = it.totalGamesPlayed + 1) }
+        viewModelScope.launch {
+            firestoreRepo.recordGameStarted()
+        }
     }
 
     fun onStartScreenRetry() {
@@ -563,7 +652,127 @@ class ErrowGameViewModel(
     fun onPlaySelectedLevel(levelNumber: Int) {
         soundManager.playClick()
         val safeLevel = levelNumber.coerceIn(1, _uiState.value.bestLevel.coerceAtLeast(1))
-        prepareLevel(safeLevel, resetScreen = true)
+        prepareLevel(safeLevel, resetScreen = false)
+        recordGamePlayedOnce()
+        _uiState.update { it.copy(screen = GameScreen.PLAYING) }
+    }
+
+    fun onOpenProfile() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                previousScreenBeforeSubPage = state.screen.takeIf { it != GameScreen.PROFILE } ?: GameScreen.START,
+                screen = GameScreen.PROFILE,
+                showThemeDialog = false,
+                profileFeedback = null,
+                profileFeedbackIsError = false
+            )
+        }
+    }
+
+    fun onCloseProfile() {
+        soundManager.playClick()
+        _uiState.update { state ->
+            state.copy(
+                screen = state.previousScreenBeforeSubPage.takeIf { it != GameScreen.PROFILE } ?: GameScreen.START,
+                profileFeedback = null,
+                profileFeedbackIsError = false
+            )
+        }
+    }
+
+    fun onClearProfileFeedback() {
+        _uiState.update { it.copy(profileFeedback = null, profileFeedbackIsError = false) }
+    }
+
+    fun onUpdateProfile(displayName: String, avatarPreset: String, avatarBase64: String) {
+        val cleanName = displayName.trim().ifBlank { _uiState.value.userDisplayName }.take(40)
+        val cleanPreset = avatarPreset.trim().ifBlank { "DEFAULT" }
+        val cleanBase64 = avatarBase64.trim()
+        _uiState.update {
+            it.copy(
+                isSavingProfile = true,
+                userDisplayName = cleanName,
+                avatarPreset = cleanPreset,
+                avatarBase64 = cleanBase64
+            )
+        }
+        viewModelScope.launch {
+            localPrefs.saveProfileIdentity(cleanName, cleanPreset, cleanBase64)
+            firestoreRepo.updatePlayerProfile(cleanName, cleanPreset, cleanBase64).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            profileFeedback = "Profile updated!",
+                            profileFeedbackIsError = false
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            profileFeedback = err.message ?: "Saved locally; sync failed.",
+                            profileFeedbackIsError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onToggleMusic() {
+        val newEnabled = !_uiState.value.musicEnabled
+        musicManager.setEnabled(newEnabled)
+        soundManager.playClick()
+        _uiState.update { it.copy(musicEnabled = newEnabled) }
+        viewModelScope.launch { localPrefs.setMusicEnabled(newEnabled) }
+    }
+
+    fun onToggleVibration() {
+        val newEnabled = !_uiState.value.vibrationEnabled
+        hapticHelper.setEnabled(newEnabled)
+        if (newEnabled) hapticHelper.tapLight()
+        soundManager.playClick()
+        _uiState.update { it.copy(vibrationEnabled = newEnabled) }
+        viewModelScope.launch { localPrefs.setVibrationEnabled(newEnabled) }
+    }
+
+    fun onResetGameProgress() {
+        soundManager.playClick()
+        unsyncedPlayTimeSeconds = 0L
+        viewModelScope.launch {
+            localPrefs.resetGameProgressOnly()
+            val res = firestoreRepo.resetGameProgressOnly()
+            _uiState.update { state ->
+                state.copy(
+                    level = 1,
+                    bestLevel = 1,
+                    bestCombo = 0,
+                    freeHints = 3,
+                    pendingRewardLevel = null,
+                    totalArrowsCompleted = 0,
+                    totalGamesPlayed = 0,
+                    totalGamesWon = 0,
+                    totalPlayTimeSeconds = 0L,
+                    unlockedAchievements = emptySet(),
+                    rewardSummary = null,
+                    showRewardDialog = false,
+                    wallet = state.wallet.copy(
+                        completedLevelIds = emptySet(),
+                        pendingRewardLevel = null
+                    ),
+                    profileFeedback = if (res.isSuccess) {
+                        "Game progress reset to Level 1. Your coins are safe!"
+                    } else {
+                        "Progress reset locally. Coins remain safe!"
+                    },
+                    profileFeedbackIsError = false
+                )
+            }
+            prepareLevel(1, resetScreen = false)
+        }
     }
 
     fun onOpenNotifications() {
@@ -1153,6 +1362,7 @@ class ErrowGameViewModel(
 
     fun onRetryLevel() {
         soundManager.playClick()
+        recordGamePlayedOnce()
         prepareLevel(_uiState.value.level, resetScreen = false)
     }
 
@@ -1265,7 +1475,8 @@ class ErrowGameViewModel(
             difficulty = spec.difficulty,
             rewardCoins = GamePreferencesRepository.rewardAmountForLevel(pendingLevel),
             stars = 3,
-            arrowsCleared = spec.targetArrows * spec.totalLayers,
+            arrowsCleared = spec.totalArrows,
+            nextLevelArrows = LevelGenerator.totalArrowsForLevel(pendingLevel + 1),
             isRewardClaimed = alreadyClaimed,
             snapshot = snapshot
         )
@@ -1280,18 +1491,13 @@ class ErrowGameViewModel(
     fun onNextLevelWithAd(activity: Activity?) {
         val state = _uiState.value
         val summary = state.rewardSummary
-        if (summary != null && !summary.isRewardClaimed) {
-            soundManager.playBlocked()
-            showNotice("Claim your reward first to unlock Next Level")
-            return
-        }
-
         soundManager.playClick()
         val nextLevel = (summary?.levelNumber ?: state.level) + 1
         val proceed = {
             viewModelScope.launch {
                 firestoreRepo.advanceCurrentLevel(nextLevel)
             }
+            recordGamePlayedOnce()
             prepareLevel(nextLevel, resetScreen = false)
         }
 
@@ -1466,6 +1672,7 @@ class ErrowGameViewModel(
         val nextCombo = _uiState.value.combo + 1
         val nextBestCombo = maxOf(_uiState.value.bestCombo, nextCombo)
         soundManager.playArrowLaunch(nextCombo)
+        hapticHelper.tapLight()
 
         _uiState.update { state ->
             state.copy(
@@ -1525,6 +1732,7 @@ class ErrowGameViewModel(
 
     private fun handleBlockedTap(tapped: SnakeArrow, blockDistCells: Int) {
         soundManager.playBlocked()
+        hapticHelper.errorBump()
         val pulseNonce = eventCounter++
         val remainingLives = (_uiState.value.lives - 1).coerceAtLeast(0)
         val bumpCells = (blockDistCells - 0.55f).coerceIn(0.28f, 0.62f)
@@ -1612,14 +1820,30 @@ class ErrowGameViewModel(
                 else -> 1
             }
 
+            val isNewCompletion = levelId !in state.wallet.completedLevelIds
+            val projectedCompletedCount = if (isNewCompletion) state.totalLevelsCompleted + 1 else state.totalLevelsCompleted
+            val projectedArrows = if (isNewCompletion) state.totalArrowsCompleted + state.totalClearedInLevel else state.totalArrowsCompleted
+            val projectedWon = if (isNewCompletion) state.totalGamesWon + 1 else state.totalGamesWon
+            val newlyUnlocked = PlayerAchievements.newlyUnlockedIds(
+                completedLevelsCount = projectedCompletedCount,
+                totalArrowsCompleted = projectedArrows,
+                totalCoinsEarned = state.wallet.totalCoinsEarned,
+                alreadyUnlockedIds = state.unlockedAchievements
+            )
+            val mergedAchievements = state.unlockedAchievements + newlyUnlocked
+
             val alreadyClaimed = firestoreRepo.recordLevelCompleted(
                 levelNumber = levelNum,
                 bestCombo = state.bestCombo,
-                grantBonusHint = levelNum % 3 == 0
+                grantBonusHint = levelNum % 3 == 0,
+                arrowsClearedInLevel = state.totalClearedInLevel,
+                newAchievementIds = mergedAchievements
             ).getOrDefault(levelId in state.wallet.claimedLevelIds)
 
             soundManager.playLevelWin()
+            hapticHelper.successPulse()
 
+            val unlockedNext = levelNum + 1
             val snapshot = CompletedMazeSnapshot(
                 rows = state.rows,
                 cols = state.cols,
@@ -1635,12 +1859,22 @@ class ErrowGameViewModel(
                 rewardCoins = rewardCoins,
                 stars = stars,
                 arrowsCleared = state.totalClearedInLevel,
+                nextLevelArrows = LevelGenerator.totalArrowsForLevel(unlockedNext),
                 isRewardClaimed = alreadyClaimed,
                 snapshot = snapshot
             )
 
             _uiState.update {
                 it.copy(
+                    bestLevel = maxOf(it.bestLevel, unlockedNext),
+                    totalArrowsCompleted = projectedArrows,
+                    totalGamesWon = projectedWon,
+                    unlockedAchievements = mergedAchievements,
+                    pendingRewardLevel = if (!alreadyClaimed) levelNum else it.pendingRewardLevel,
+                    wallet = it.wallet.copy(
+                        completedLevelIds = it.wallet.completedLevelIds + levelId,
+                        pendingRewardLevel = if (!alreadyClaimed) levelNum else it.wallet.pendingRewardLevel
+                    ),
                     status = GameStatus.LEVEL_COMPLETE,
                     rewardSummary = summary,
                     showRewardDialog = true
@@ -1674,6 +1908,7 @@ class ErrowGameViewModel(
                 arrows = generated.arrows,
                 initialLayerArrows = generated.arrows,
                 totalArrowsInLayer = generated.arrows.size,
+                totalArrowsInLevel = spec.totalArrows,
                 clearedInLayer = 0,
                 totalClearedInLevel = 0,
                 lives = spec.maxLives,
@@ -1720,6 +1955,7 @@ class ErrowGameViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        musicManager.release()
         soundManager.release()
         adMobManager.clearAllAds()
     }

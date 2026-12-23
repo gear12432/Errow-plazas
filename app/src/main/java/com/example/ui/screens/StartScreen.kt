@@ -89,8 +89,8 @@ import com.example.ui.components.HomeNavTab
 import com.example.ui.components.LatestNewsCompactCard
 import com.example.ui.components.PendingRewardChip
 import com.example.ui.components.PlazaBottomNavBar
+import com.example.ui.components.PlayerAvatarBadge
 import com.example.ui.components.ReferPromoBannerCard
-import com.example.ui.components.RemoteAvatarImage
 import com.example.ui.components.TopPlayersLeaderboardCompactCard
 import com.google.android.gms.ads.nativead.NativeAd
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +118,7 @@ fun StartScreen(
     onOpenDailyReward: () -> Unit,
     onClaimDailyQuick: () -> Unit,
     onReopenPendingReward: () -> Unit,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appSettings = uiState.appSettings
@@ -340,6 +341,8 @@ fun StartScreen(
                 ) {
                     // 2. PLAYER PROFILE CARD
                     ReferenceProfileCard(
+                        avatarPreset = uiState.avatarPreset,
+                        avatarBase64 = uiState.avatarBase64,
                         photoUrl = uiState.userPhotoUrl,
                         displayName = uiState.userDisplayName,
                         badgeTitle = uiState.playerBadgeTitle,
@@ -347,6 +350,7 @@ fun StartScreen(
                         currentXp = uiState.currentXp,
                         requiredXp = uiState.requiredXpPerLevel,
                         progressFraction = uiState.xpProgressFraction,
+                        onProfileClick = onOpenProfile,
                         onBadgeClick = onOpenSupportChat
                     )
 
@@ -497,6 +501,8 @@ fun StartScreen(
 
 @Composable
 private fun ReferenceProfileCard(
+    avatarPreset: String,
+    avatarBase64: String,
     photoUrl: String,
     displayName: String,
     badgeTitle: String,
@@ -504,6 +510,7 @@ private fun ReferenceProfileCard(
     currentXp: Int,
     requiredXp: Int,
     progressFraction: Float,
+    onProfileClick: () -> Unit,
     onBadgeClick: () -> Unit
 ) {
     Row(
@@ -513,6 +520,8 @@ private fun ReferenceProfileCard(
             .clip(RoundedCornerShape(20.dp))
             .background(Color.White)
             .border(1.dp, Color(0xFFE3ECF8), RoundedCornerShape(20.dp))
+            .clickable(onClick = onProfileClick)
+            .testTag("home_profile_card")
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -521,7 +530,9 @@ private fun ReferenceProfileCard(
             modifier = Modifier.weight(1.18f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RemoteAvatarImage(
+            PlayerAvatarBadge(
+                avatarPreset = avatarPreset,
+                avatarBase64 = avatarBase64,
                 photoUrl = photoUrl,
                 displayName = displayName,
                 size = 58.dp,

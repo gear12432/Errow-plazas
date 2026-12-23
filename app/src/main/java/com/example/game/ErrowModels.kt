@@ -98,6 +98,7 @@ data class LevelRewardSummary(
     val rewardCoins: Int,
     val stars: Int,
     val arrowsCleared: Int,
+    val nextLevelArrows: Int = LevelGenerator.totalArrowsForLevel(levelNumber + 1),
     val isRewardClaimed: Boolean,
     val isClaiming: Boolean = false,
     val justCreditedNonce: Long = 0L,
@@ -108,6 +109,7 @@ enum class GameScreen {
     START,
     PLAYING,
     LEVELS,
+    PROFILE,
     WALLET,
     WITHDRAW,
     ADD_BANK,
@@ -142,8 +144,18 @@ data class ErrowGameUiState(
     val userEmail: String = "",
     val userDisplayName: String = "Player",
     val userPhotoUrl: String = "",
+    val avatarPreset: String = "DEFAULT",
+    val avatarBase64: String = "",
     val userId: String = "",
     val accountStatus: String = "ACTIVE",
+    val totalArrowsCompleted: Int = 0,
+    val totalGamesPlayed: Int = 0,
+    val totalGamesWon: Int = 0,
+    val totalPlayTimeSeconds: Long = 0L,
+    val unlockedAchievements: Set<String> = emptySet(),
+    val isSavingProfile: Boolean = false,
+    val profileFeedback: String? = null,
+    val profileFeedbackIsError: Boolean = false,
     val referralCode: String = "",
     val referredByCode: String = "",
     val referralCount: Int = 0,
@@ -198,7 +210,8 @@ data class ErrowGameUiState(
     val maskCells: List<GridCell> = emptyList(),
     val arrows: List<SnakeArrow> = emptyList(),
     val initialLayerArrows: List<SnakeArrow> = emptyList(),
-    val totalArrowsInLayer: Int = 15,
+    val totalArrowsInLayer: Int = 30,
+    val totalArrowsInLevel: Int = 150,
     val clearedInLayer: Int = 0,
     val totalClearedInLevel: Int = 0,
     val lives: Int = 3,
@@ -217,6 +230,8 @@ data class ErrowGameUiState(
     val pendingRewardLevel: Int? = null,
     val layerGenerationId: Long = 1L,
     val soundEnabled: Boolean = true,
+    val musicEnabled: Boolean = true,
+    val vibrationEnabled: Boolean = true,
     val themeOption: PlazaThemeOption = PlazaThemeOption.CLASSIC_CLEAN,
     val showThemeDialog: Boolean = false,
     val installedVersionCode: Long = 1L,
@@ -249,6 +264,23 @@ data class ErrowGameUiState(
     val currentXp: Int get() = totalXp % requiredXpPerLevel
     val xpProgressFraction: Float
         get() = (currentXp.toFloat() / requiredXpPerLevel.toFloat()).coerceIn(0f, 1f)
+    val currentLevelArrowTarget: Int
+        get() = totalArrowsInLevel.coerceAtLeast(LevelGenerator.totalArrowsForLevel(level))
+    val remainingArrowsInLevel: Int
+        get() = (currentLevelArrowTarget - totalClearedInLevel).coerceAtLeast(0)
+    val currentLevelProgressFraction: Float
+        get() = (totalClearedInLevel.toFloat() / currentLevelArrowTarget.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val nextLevelArrowTarget: Int
+        get() = LevelGenerator.totalArrowsForLevel(level + 1)
+    val totalLevelsCompleted: Int
+        get() = wallet.completedLevelIds.size
+    val achievements: List<PlayerAchievement>
+        get() = PlayerAchievements.evaluate(
+            completedLevelsCount = totalLevelsCompleted,
+            totalArrowsCompleted = totalArrowsCompleted,
+            totalCoinsEarned = wallet.totalCoinsEarned,
+            persistedUnlockedIds = unlockedAchievements
+        )
     val appUpdateEvaluation: AppUpdateEvaluation
         get() = AppUpdateEvaluator.evaluate(
             settings = appSettings,

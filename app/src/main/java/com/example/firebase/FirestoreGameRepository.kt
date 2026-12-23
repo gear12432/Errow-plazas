@@ -507,7 +507,9 @@ class FirestoreGameRepository(
     suspend fun recordLevelCompleted(
         levelNumber: Int,
         bestCombo: Int,
-        grantBonusHint: Boolean
+        grantBonusHint: Boolean,
+        arrowsClearedInLevel: Int = 0,
+        newAchievementIds: Set<String> = emptySet()
     ): Result<Boolean> {
         var docPath = "users/unauthenticated"
         return try {
@@ -519,29 +521,206 @@ class FirestoreGameRepository(
             val alreadyClaimed = db.runTransaction { tx ->
                 val snap = tx.get(userRef)
                 val existing = snap.toObject(UserAccountDoc::class.java) ?: UserAccountDoc(userId = uid)
+                val isNewCompletion = levelId !in existing.completedLevelIds
                 val completed = (existing.completedLevelIds + levelId).distinct().takeLast(500)
                 val claimed = existing.claimedLevelIds.toSet()
                 val isClaimed = levelId in claimed
-                val nextBestLevel = maxOf(existing.bestLevel, levelNumber.toLong())
+                val unlockedNextLevel = levelNumber.toLong().coerceAtLeast(1L) + 1L
+                val nextBestLevel = maxOf(existing.bestLevel, unlockedNextLevel)
+                val nextCurrentLevel = if (levelNumber.toLong() >= existing.currentLevel) {
+                    unlockedNextLevel
+                } else {
+                    existing.currentLevel
+                }
                 val nextBestCombo = maxOf(existing.bestCombo, bestCombo.toLong())
                 val nextHints = if (grantBonusHint && !isClaimed) existing.freeHints + 1L else existing.freeHints
                 val nextPending = if (!isClaimed) levelNumber.toLong() else existing.pendingRewardLevel
+                val nextArrows = if (isNewCompletion) {
+                    existing.totalArrowsCompleted + arrowsClearedInLevel.toLong().coerceAtLeast(0L)
+                } else {
+                    existing.totalArrowsCompleted
+                }
+                val nextGamesWon = if (isNewCompletion) {
+                    existing.totalGamesWon + 1L
+                } else {
+                    existing.totalGamesWon
+                }
+                val mergedAchievements = (existing.unlockedAchievements + newAchievementIds)
+                    .distinct()
+                    .take(50)
 
-                tx.update(
-                    userRef,
-                    mapOf(
-                        "completedLevelIds" to completed,
-                        "bestLevel" to nextBestLevel,
-                        "bestCombo" to nextBestCombo,
-                        "freeHints" to nextHints,
-                        "pendingRewardLevel" to nextPending,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val updates = mutableMapOf<String, Any>(
+                    "completedLevelIds" to completed,
+                    "currentLevel" to nextCurrentLevel,
+                    "bestLevel" to nextBestLevel,
+                    "bestCombo" to nextBestCombo,
+                    "freeHints" to nextHints,
+                    "pendingRewardLevel" to nextPending,
+                    "totalArrowsCompleted" to nextArrows,
+                    "totalGamesWon" to nextGamesWon,
+                    "unlockedAchievements" to mergedAchievements,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                tx.update(userRef, updates)
                 isClaimed
             }.await()
 
             Result.success(alreadyClaimed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePlayerProfile(
+        displayName: String,
+        avatarPreset: String,
+        avatarBase64: String
+    ): Result<Unit> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val cleanName = displayName.trim().ifBlank { "Player" }.take(100)
+            val cleanPreset = avatarPreset.trim().ifBlank { "DEFAULT" }.take(40)
+            val cleanBase64 = avatarBase64.trim()
+            require(cleanName.length >= 2) { "Player name must be at least 2 characters." }
+            require(cleanBase64.length <= 45_000) { "Selected image is too large. Please pick a smaller photo." }
+
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "displayName" to cleanName,
+                    "avatarPreset" to cleanPreset,
+                    "avatarBase64" to cleanBase64,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordGameStarted(): Result<Unit> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val existing = snap.toObject(UserAccountDoc::class.java) ?: return@runTransaction
+                if (existing.accountStatus != "ACTIVE") return@runTransaction
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "totalGamesPlayed" to (existing.totalGamesPlayed + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordPlayTimeDelta(deltaSeconds: Long): Result<Unit> {
+        if (deltaSeconds <= 0L) return Result.success(Unit)
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            val safeDelta = deltaSeconds.coerceIn(1L, 3_600L)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val existing = snap.toObject(UserAccountDoc::class.java) ?: return@runTransaction
+                if (existing.accountStatus != "ACTIVE") return@runTransaction
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "totalPlayTimeSeconds" to (existing.totalPlayTimeSeconds + safeDelta),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncUnlockedAchievements(achievementIds: Set<String>): Result<Unit> {
+        if (achievementIds.isEmpty()) return Result.success(Unit)
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val existing = snap.toObject(UserAccountDoc::class.java) ?: return@runTransaction
+                if (existing.accountStatus != "ACTIVE") return@runTransaction
+                val merged = (existing.unlockedAchievements + achievementIds).distinct().take(50)
+                if (merged.size != existing.unlockedAchievements.size) {
+                    tx.update(
+                        userRef,
+                        mapOf(
+                            "unlockedAchievements" to merged,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Resets level progression & gameplay stats ONLY.
+     * NEVER resets coinBalance, totalCoinsEarned, totalCoinsSpent, totalWithdrawnRupees,
+     * claimedLevelIds, or transaction history.
+     */
+    suspend fun resetGameProgressOnly(): Result<Unit> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val userRef = db.collection("users").document(uid)
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "currentLevel" to 1L,
+                    "bestLevel" to 1L,
+                    "bestCombo" to 0L,
+                    "freeHints" to 3L,
+                    "completedLevelIds" to emptyList<String>(),
+                    "pendingRewardLevel" to 0L,
+                    "totalArrowsCompleted" to 0L,
+                    "totalGamesPlayed" to 0L,
+                    "totalGamesWon" to 0L,
+                    "totalPlayTimeSeconds" to 0L,
+                    "unlockedAchievements" to emptyList<String>(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

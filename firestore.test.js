@@ -971,3 +971,46 @@ test("Leaderboard enforces zero-PII & score parity; announcements & notification
   );
 });
 
+test("Player profile avatar, stats, and achievements optional fields validate cleanly", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validNewUser(ALICE_UID)));
+
+  // Valid profile identity + stats + achievements update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Arrow Hero",
+      avatarPreset: "CROWN",
+      avatarBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+      totalArrowsCompleted: 150,
+      totalGamesPlayed: 3,
+      totalGamesWon: 1,
+      totalPlayTimeSeconds: 245,
+      unlockedAchievements: ["first_level"],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Oversized avatarBase64 (>45000 chars) fails validation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      avatarBase64: "a".repeat(45005),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Negative stats or another user updating Alice's profile fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      totalArrowsCompleted: -10,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Hijacked",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});

@@ -46,8 +46,12 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -317,12 +321,20 @@ fun LevelCompletedDialog(
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "Level ${summary.levelNumber} • ${summary.shape.displayName} • ${summary.difficulty.label}",
+                            text = "Level ${summary.levelNumber} • ${summary.arrowsCleared} Arrows Cleared • ${summary.shape.displayName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF334155),
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Next: Level $nextLevelNum • ${summary.nextLevelArrows} Arrows (${nextShape.displayName})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF1D4ED8),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
@@ -448,10 +460,10 @@ fun LevelCompletedDialog(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Secondary Button: NEXT LEVEL (enabled once reward has been claimed)
+                    // Secondary Button: CONTINUE (always enabled so player can smoothly unlock & play the next level)
                     Button(
                         onClick = onNextLevel,
-                        enabled = isClaimed,
+                        enabled = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
@@ -459,22 +471,20 @@ fun LevelCompletedDialog(
                         shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = VICTORY_BLUE_BOTTOM,
-                            contentColor = Color.White,
-                            disabledContainerColor = Color(0xFFE2E8F0),
-                            disabledContentColor = Color(0xFF94A3B8)
+                            contentColor = Color.White
                         )
                     ) {
                         Text(
-                            text = "NEXT LEVEL  •  ${nextShape.displayName}",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "CONTINUE  •  LVL $nextLevelNum (${summary.nextLevelArrows} Arrows)",
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.4.sp
+                            letterSpacing = 0.3.sp
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -845,7 +855,12 @@ fun SettingsThemeDialog(
     onToggleSound: () -> Unit,
     onSelectTheme: (PlazaThemeOption) -> Unit,
     onDismiss: () -> Unit,
-    onSignOut: (() -> Unit)? = null
+    onSignOut: (() -> Unit)? = null,
+    onOpenProfile: (() -> Unit)? = null,
+    musicEnabled: Boolean = true,
+    onToggleMusic: (() -> Unit)? = null,
+    vibrationEnabled: Boolean = true,
+    onToggleVibration: (() -> Unit)? = null
 ) {
     val palette = LocalPlazaPalette.current
     val context = LocalContext.current
@@ -899,12 +914,61 @@ fun SettingsThemeDialog(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            if (onOpenProfile != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.primaryBlue.copy(alpha = 0.10f))
+                        .border(1.dp, palette.primaryBlue.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .clickable {
+                            onDismiss()
+                            onOpenProfile()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("settings_open_profile_button"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = "Player Profile",
+                            tint = palette.primaryBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Player Profile",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.onBackground,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Stats, Achievements, Avatar & Progress",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.primaryBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = palette.primaryBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(palette.pillSurface)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -928,6 +992,74 @@ fun SettingsThemeDialog(
                     onCheckedChange = { onToggleSound() },
                     colors = SwitchDefaults.colors(checkedTrackColor = palette.primaryBlue)
                 )
+            }
+
+            if (onToggleMusic != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.pillSurface)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (musicEnabled) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff,
+                            contentDescription = null,
+                            tint = palette.primaryBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Background Music",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.onBackground,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Switch(
+                        checked = musicEnabled,
+                        onCheckedChange = { onToggleMusic() },
+                        colors = SwitchDefaults.colors(checkedTrackColor = palette.primaryBlue)
+                    )
+                }
+            }
+
+            if (onToggleVibration != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.pillSurface)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Vibration,
+                            contentDescription = null,
+                            tint = palette.primaryBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Vibration",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.onBackground,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Switch(
+                        checked = vibrationEnabled,
+                        onCheckedChange = { onToggleVibration() },
+                        colors = SwitchDefaults.colors(checkedTrackColor = palette.primaryBlue)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

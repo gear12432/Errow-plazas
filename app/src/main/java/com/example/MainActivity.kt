@@ -286,7 +286,20 @@ private fun ErrowPlazaApp(
                         onOpenScratchCard = viewModel::onOpenScratchCard,
                         onOpenDailyReward = viewModel::onOpenDailyReward,
                         onClaimDailyQuick = viewModel::onClaimDailyReward,
-                        onReopenPendingReward = viewModel::onReopenPendingReward
+                        onReopenPendingReward = viewModel::onReopenPendingReward,
+                        onOpenProfile = viewModel::onOpenProfile
+                    )
+
+                    GameScreen.PROFILE -> com.example.ui.screens.ProfileScreen(
+                        uiState = uiState,
+                        onBack = viewModel::onCloseProfile,
+                        onUpdateProfile = viewModel::onUpdateProfile,
+                        onToggleSound = viewModel::onToggleSound,
+                        onToggleMusic = viewModel::onToggleMusic,
+                        onToggleVibration = viewModel::onToggleVibration,
+                        onResetGameProgress = viewModel::onResetGameProgress,
+                        onOpenWallet = viewModel::onOpenWallet,
+                        onClearFeedback = viewModel::onClearProfileFeedback
                     )
 
                     GameScreen.LEVELS -> LevelsScreen(
@@ -504,7 +517,12 @@ private fun ErrowPlazaApp(
                     onSignOut = {
                         viewModel.onDismissThemeDialog()
                         onSignOut()
-                    }
+                    },
+                    onOpenProfile = viewModel::onOpenProfile,
+                    musicEnabled = uiState.musicEnabled,
+                    onToggleMusic = viewModel::onToggleMusic,
+                    vibrationEnabled = uiState.vibrationEnabled,
+                    onToggleVibration = viewModel::onToggleVibration
                 )
             }
 

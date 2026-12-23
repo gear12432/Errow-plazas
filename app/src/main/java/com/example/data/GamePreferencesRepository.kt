@@ -81,6 +81,16 @@ data class PlayerProfile(
     val freeHints: Int = 3,
     val bestCombo: Int = 0,
     val soundEnabled: Boolean = true,
+    val musicEnabled: Boolean = true,
+    val vibrationEnabled: Boolean = true,
+    val displayName: String = "Player",
+    val avatarPreset: String = "DEFAULT",
+    val avatarBase64: String = "",
+    val totalArrowsCompleted: Int = 0,
+    val totalGamesPlayed: Int = 0,
+    val totalGamesWon: Int = 0,
+    val totalPlayTimeSeconds: Long = 0L,
+    val unlockedAchievements: Set<String> = emptySet(),
     val themeOption: PlazaThemeOption = PlazaThemeOption.CLASSIC_CLEAN,
     val wallet: WalletSnapshot = WalletSnapshot()
 )
@@ -126,6 +136,16 @@ class GamePreferencesRepository(context: Context) {
             freeHints = (prefs[KEY_FREE_HINTS] ?: 3).coerceAtLeast(0),
             bestCombo = (prefs[KEY_BEST_COMBO] ?: 0).coerceAtLeast(0),
             soundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
+            musicEnabled = prefs[KEY_MUSIC_ENABLED] ?: true,
+            vibrationEnabled = prefs[KEY_VIBRATION_ENABLED] ?: true,
+            displayName = prefs[KEY_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Player",
+            avatarPreset = prefs[KEY_AVATAR_PRESET]?.takeIf { it.isNotBlank() } ?: "DEFAULT",
+            avatarBase64 = prefs[KEY_AVATAR_BASE64].orEmpty(),
+            totalArrowsCompleted = (prefs[KEY_TOTAL_ARROWS_COMPLETED] ?: 0).coerceAtLeast(0),
+            totalGamesPlayed = (prefs[KEY_TOTAL_GAMES_PLAYED] ?: 0).coerceAtLeast(0),
+            totalGamesWon = (prefs[KEY_TOTAL_GAMES_WON] ?: 0).coerceAtLeast(0),
+            totalPlayTimeSeconds = (prefs[KEY_TOTAL_PLAY_TIME_SECONDS] ?: 0).coerceAtLeast(0).toLong(),
+            unlockedAchievements = prefs[KEY_UNLOCKED_ACHIEVEMENTS] ?: emptySet(),
             themeOption = PlazaThemeOption.fromId(prefs[KEY_THEME_ID]),
             wallet = WalletSnapshot(
                 userId = userId,
@@ -358,9 +378,68 @@ class GamePreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setMusicEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MUSIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setVibrationEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_VIBRATION_ENABLED] = enabled
+        }
+    }
+
     suspend fun setTheme(themeOption: PlazaThemeOption) {
         dataStore.edit { prefs ->
             prefs[KEY_THEME_ID] = themeOption.id
+        }
+    }
+
+    suspend fun saveProfileIdentity(displayName: String, avatarPreset: String, avatarBase64: String) {
+        dataStore.edit { prefs ->
+            if (displayName.isNotBlank()) prefs[KEY_DISPLAY_NAME] = displayName.trim().take(100)
+            prefs[KEY_AVATAR_PRESET] = avatarPreset.ifBlank { "DEFAULT" }.take(40)
+            prefs[KEY_AVATAR_BASE64] = avatarBase64.take(45000)
+        }
+    }
+
+    suspend fun syncStatsCache(
+        currentLevel: Int,
+        bestLevel: Int,
+        totalArrowsCompleted: Int,
+        totalGamesPlayed: Int,
+        totalGamesWon: Int,
+        totalPlayTimeSeconds: Long,
+        unlockedAchievements: Set<String>
+    ) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CURRENT_LEVEL] = currentLevel.coerceAtLeast(1)
+            prefs[KEY_BEST_LEVEL] = bestLevel.coerceAtLeast(1)
+            prefs[KEY_TOTAL_ARROWS_COMPLETED] = totalArrowsCompleted.coerceAtLeast(0)
+            prefs[KEY_TOTAL_GAMES_PLAYED] = totalGamesPlayed.coerceAtLeast(0)
+            prefs[KEY_TOTAL_GAMES_WON] = totalGamesWon.coerceAtLeast(0)
+            prefs[KEY_TOTAL_PLAY_TIME_SECONDS] = totalPlayTimeSeconds.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            prefs[KEY_UNLOCKED_ACHIEVEMENTS] = unlockedAchievements
+        }
+    }
+
+    /**
+     * Resets game progression & board stats only. NEVER resets coin wallet balance or transaction history.
+     */
+    suspend fun resetGameProgressOnly() {
+        dataStore.edit { prefs ->
+            prefs[KEY_CURRENT_LEVEL] = 1
+            prefs[KEY_BEST_LEVEL] = 1
+            prefs[KEY_BEST_COMBO] = 0
+            prefs[KEY_FREE_HINTS] = 3
+            prefs[KEY_COMPLETED_LEVELS] = emptySet()
+            prefs[KEY_TOTAL_ARROWS_COMPLETED] = 0
+            prefs[KEY_TOTAL_GAMES_PLAYED] = 0
+            prefs[KEY_TOTAL_GAMES_WON] = 0
+            prefs[KEY_TOTAL_PLAY_TIME_SECONDS] = 0
+            prefs[KEY_UNLOCKED_ACHIEVEMENTS] = emptySet()
+            prefs.remove(KEY_PENDING_REWARD_LEVEL)
         }
     }
 
@@ -424,6 +503,16 @@ class GamePreferencesRepository(context: Context) {
         private val KEY_FREE_HINTS = intPreferencesKey("free_hints")
         private val KEY_BEST_COMBO = intPreferencesKey("best_combo")
         private val KEY_SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
+        private val KEY_MUSIC_ENABLED = booleanPreferencesKey("music_enabled")
+        private val KEY_VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
+        private val KEY_DISPLAY_NAME = stringPreferencesKey("profile_display_name")
+        private val KEY_AVATAR_PRESET = stringPreferencesKey("profile_avatar_preset")
+        private val KEY_AVATAR_BASE64 = stringPreferencesKey("profile_avatar_base64")
+        private val KEY_TOTAL_ARROWS_COMPLETED = intPreferencesKey("profile_total_arrows_completed")
+        private val KEY_TOTAL_GAMES_PLAYED = intPreferencesKey("profile_total_games_played")
+        private val KEY_TOTAL_GAMES_WON = intPreferencesKey("profile_total_games_won")
+        private val KEY_TOTAL_PLAY_TIME_SECONDS = intPreferencesKey("profile_total_play_time_seconds")
+        private val KEY_UNLOCKED_ACHIEVEMENTS = stringSetPreferencesKey("profile_unlocked_achievements")
         private val KEY_THEME_ID = stringPreferencesKey("theme_id")
 
         fun levelIdFor(levelNumber: Int): String = "level_${levelNumber.coerceAtLeast(1)}"
