@@ -2,7 +2,9 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.SoundPool
+import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +22,12 @@ class SoundEffectsManager(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var soundPool: SoundPool? = null
+
+    private var spinPlayer: MediaPlayer? = null
+    private var scratchPlayer: MediaPlayer? = null
+    private var coinWinPlayer: MediaPlayer? = null
+    private var withdrawPlayer: MediaPlayer? = null
+    private val mediaLock = Any()
 
     @Volatile
     private var enabled: Boolean = true
@@ -65,6 +73,12 @@ class SoundEffectsManager(context: Context) {
 
     fun setEnabled(isEnabled: Boolean) {
         enabled = isEnabled
+        if (!isEnabled) {
+            stopSpin()
+            stopScratch()
+            stopPlayer(coinWinPlayer)
+            stopPlayer(withdrawPlayer)
+        }
     }
 
     fun playClick() = play(clickId, volume = 0.72f, rate = 1.0f)
@@ -80,7 +94,66 @@ class SoundEffectsManager(context: Context) {
 
     fun playLayerClear() = play(layerClearId, volume = 0.84f, rate = 1.0f)
 
-    fun playCoinCredit() = play(coinId, volume = 0.80f, rate = 1.0f)
+    fun playCoinCredit() {
+        if (!enabled || isReleased) return
+        val started = playRawRes(R.raw.sfx_coin_win, volume = 0.95f, loop = false, restartIfPlaying = true) { player ->
+            coinWinPlayer?.let { safeReleasePlayer(it) }
+            coinWinPlayer = player
+        }
+        if (!started) {
+            play(coinId, volume = 0.80f, rate = 1.0f)
+        }
+    }
+
+    fun playSpin() {
+        if (!enabled || isReleased) return
+        playRawRes(R.raw.sfx_spin, volume = 0.95f, loop = false, restartIfPlaying = true) { player ->
+            spinPlayer?.let { safeReleasePlayer(it) }
+            spinPlayer = player
+        }
+    }
+
+    fun stopSpin() {
+        synchronized(mediaLock) {
+            stopPlayer(spinPlayer)
+        }
+    }
+
+    fun playScratch() {
+        if (!enabled || isReleased) return
+        synchronized(mediaLock) {
+            val existing = scratchPlayer
+            if (existing != null) {
+                val alreadyPlaying = runCatching { existing.isPlaying }.getOrDefault(false)
+                if (alreadyPlaying) return
+                val restarted = runCatching {
+                    existing.seekTo(0)
+                    existing.start()
+                    true
+                }.getOrDefault(false)
+                if (restarted) return
+                safeReleasePlayer(existing)
+                scratchPlayer = null
+            }
+            val created = createRawPlayer(R.raw.sfx_scratch_card, volume = 0.92f, loop = true) ?: return
+            scratchPlayer = created
+            runCatching { created.start() }
+        }
+    }
+
+    fun stopScratch() {
+        synchronized(mediaLock) {
+            stopPlayer(scratchPlayer)
+        }
+    }
+
+    fun playWithdraw() {
+        if (!enabled || isReleased) return
+        playRawRes(R.raw.sfx_withdraw, volume = 0.95f, loop = false, restartIfPlaying = true) { player ->
+            withdrawPlayer?.let { safeReleasePlayer(it) }
+            withdrawPlayer = player
+        }
+    }
 
     fun playLevelWin() = play(winId, volume = 0.90f, rate = 1.0f)
 
@@ -89,8 +162,74 @@ class SoundEffectsManager(context: Context) {
     fun release() {
         isReleased = true
         scope.cancel()
+        synchronized(mediaLock) {
+            spinPlayer?.let { safeReleasePlayer(it) }
+            spinPlayer = null
+            scratchPlayer?.let { safeReleasePlayer(it) }
+            scratchPlayer = null
+            coinWinPlayer?.let { safeReleasePlayer(it) }
+            coinWinPlayer = null
+            withdrawPlayer?.let { safeReleasePlayer(it) }
+            withdrawPlayer = null
+        }
         soundPool?.release()
         soundPool = null
+    }
+
+    private fun playRawRes(
+        resId: Int,
+        volume: Float,
+        loop: Boolean,
+        restartIfPlaying: Boolean,
+        assign: (MediaPlayer) -> Unit
+    ): Boolean {
+        return synchronized(mediaLock) {
+            val created = createRawPlayer(resId, volume, loop) ?: return@synchronized false
+            if (restartIfPlaying) {
+                assign(created)
+            }
+            created.setOnCompletionListener { finished ->
+                if (!loop) {
+                    runCatching { finished.seekTo(0) }
+                }
+            }
+            runCatching {
+                created.start()
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun createRawPlayer(resId: Int, volume: Float, loop: Boolean): MediaPlayer? {
+        return runCatching {
+            MediaPlayer.create(appContext, resId)?.apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                isLooping = loop
+                setVolume(volume, volume)
+            }
+        }.getOrNull()
+    }
+
+    private fun stopPlayer(player: MediaPlayer?) {
+        if (player == null) return
+        runCatching {
+            if (player.isPlaying) {
+                player.pause()
+            }
+            player.seekTo(0)
+        }
+    }
+
+    private fun safeReleasePlayer(player: MediaPlayer) {
+        runCatching {
+            if (player.isPlaying) player.stop()
+            player.release()
+        }
     }
 
     private fun play(soundId: Int, volume: Float, rate: Float) {

@@ -451,7 +451,9 @@ private fun ErrowPlazaApp(
                         adMobConfig = uiState.adMobConfig,
                         onClaimSpinWin = viewModel::onClaimSpinWin,
                         onOpenWallet = viewModel::onOpenWallet,
-                        onBack = viewModel::onCloseBonusScreen
+                        onBack = viewModel::onCloseBonusScreen,
+                        onSpinStartSound = viewModel::onPlaySpinSound,
+                        onSpinStopSound = viewModel::onStopSpinSound
                     )
 
                     GameScreen.SCRATCH_CARD -> ScratchCardScreen(
@@ -463,7 +465,9 @@ private fun ErrowPlazaApp(
                         adMobConfig = uiState.adMobConfig,
                         onClaimScratchWin = viewModel::onClaimScratchWin,
                         onOpenWallet = viewModel::onOpenWallet,
-                        onBack = viewModel::onCloseBonusScreen
+                        onBack = viewModel::onCloseBonusScreen,
+                        onScratchSound = viewModel::onPlayScratchSound,
+                        onStopScratchSound = viewModel::onStopScratchSound
                     )
 
                     GameScreen.DAILY_REWARD -> DailyRewardScreen(

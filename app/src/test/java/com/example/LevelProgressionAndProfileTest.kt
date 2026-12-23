@@ -14,19 +14,19 @@ class LevelProgressionAndProfileTest {
     @Test
     fun levelArrowFormula_matchesExactSpecification() {
         val expected = mapOf(
-            1 to 150,
-            2 to 250,
-            3 to 350,
-            4 to 450,
-            5 to 550,
-            6 to 650,
-            7 to 750,
-            8 to 850,
-            9 to 950,
-            10 to 1_050,
-            20 to 2_050,
-            50 to 5_050,
-            100 to 10_050
+            1 to 100,
+            2 to 150,
+            3 to 200,
+            4 to 250,
+            5 to 300,
+            6 to 350,
+            7 to 400,
+            8 to 450,
+            9 to 500,
+            10 to 550,
+            20 to 1_050,
+            50 to 2_550,
+            100 to 5_050
         )
         expected.forEach { (level, target) ->
             assertEquals("Level $level arrow target mismatch", target, LevelGenerator.totalArrowsForLevel(level))
@@ -62,7 +62,7 @@ class LevelProgressionAndProfileTest {
 
         val newlyAfterL1 = PlayerAchievements.newlyUnlockedIds(
             completedLevelsCount = 1,
-            totalArrowsCompleted = 150,
+            totalArrowsCompleted = 100,
             totalCoinsEarned = 100,
             alreadyUnlockedIds = emptySet()
         )
@@ -70,7 +70,7 @@ class LevelProgressionAndProfileTest {
 
         val duplicateCheck = PlayerAchievements.newlyUnlockedIds(
             completedLevelsCount = 1,
-            totalArrowsCompleted = 150,
+            totalArrowsCompleted = 100,
             totalCoinsEarned = 100,
             alreadyUnlockedIds = setOf(PlayerAchievements.ID_FIRST_LEVEL)
         )
@@ -89,12 +89,12 @@ class LevelProgressionAndProfileTest {
     fun uiState_tracksFullLevelRemainingAndNextTarget() {
         val state = ErrowGameUiState(
             level = 2,
-            totalArrowsInLevel = 250,
-            totalClearedInLevel = 65
+            totalArrowsInLevel = 150,
+            totalClearedInLevel = 40
         )
-        assertEquals(250, state.currentLevelArrowTarget)
-        assertEquals(185, state.remainingArrowsInLevel)
-        assertEquals(350, state.nextLevelArrowTarget)
-        assertEquals(65f / 250f, state.currentLevelProgressFraction, 0.0001f)
+        assertEquals(150, state.currentLevelArrowTarget)
+        assertEquals(110, state.remainingArrowsInLevel)
+        assertEquals(200, state.nextLevelArrowTarget)
+        assertEquals(40f / 150f, state.currentLevelProgressFraction, 0.0001f)
     }
 }

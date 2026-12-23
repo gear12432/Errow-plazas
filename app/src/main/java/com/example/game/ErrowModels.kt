@@ -211,7 +211,7 @@ data class ErrowGameUiState(
     val arrows: List<SnakeArrow> = emptyList(),
     val initialLayerArrows: List<SnakeArrow> = emptyList(),
     val totalArrowsInLayer: Int = 30,
-    val totalArrowsInLevel: Int = 150,
+    val totalArrowsInLevel: Int = 100,
     val clearedInLayer: Int = 0,
     val totalClearedInLevel: Int = 0,
     val lives: Int = 3,

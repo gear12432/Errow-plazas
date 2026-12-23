@@ -1106,8 +1106,25 @@ class ErrowGameViewModel(
         }
     }
 
+    fun onPlaySpinSound() {
+        soundManager.playSpin()
+    }
+
+    fun onStopSpinSound() {
+        soundManager.stopSpin()
+    }
+
+    fun onPlayScratchSound() {
+        soundManager.playScratch()
+    }
+
+    fun onStopScratchSound() {
+        soundManager.stopScratch()
+    }
+
     fun onClaimSpinWin(rewardCoins: Int) {
         if (_uiState.value.isClaimingBonus) return
+        soundManager.stopSpin()
         _uiState.update {
             it.copy(
                 isClaimingBonus = true,
@@ -1144,6 +1161,7 @@ class ErrowGameViewModel(
 
     fun onClaimScratchWin(rewardCoins: Int) {
         if (_uiState.value.isClaimingBonus) return
+        soundManager.stopScratch()
         _uiState.update {
             it.copy(
                 isClaimingBonus = true,
@@ -1266,7 +1284,7 @@ class ErrowGameViewModel(
             )
             result.fold(
                 onSuccess = { newBankId ->
-                    soundManager.playCoinCredit()
+                    soundManager.playHint()
                     _uiState.update {
                         it.copy(
                             isSavingBank = false,
@@ -1320,7 +1338,7 @@ class ErrowGameViewModel(
 
     fun onSubmitBankWithdrawal(amountRupees: Int, bank: BankAccountDoc) {
         if (_uiState.value.isSubmittingWithdrawal) return
-        soundManager.playClick()
+        soundManager.playWithdraw()
         val currentSettings = _uiState.value.appSettings
         _uiState.update {
             it.copy(
@@ -1337,7 +1355,6 @@ class ErrowGameViewModel(
             )
             result.fold(
                 onSuccess = {
-                    soundManager.playCoinCredit()
                     _uiState.update {
                         it.copy(
                             isSubmittingWithdrawal = false,
@@ -1523,7 +1540,7 @@ class ErrowGameViewModel(
                 onSuccess = { spendResult ->
                     when (spendResult) {
                         is SpendCoinsResult.Success -> {
-                            soundManager.playCoinCredit()
+                            soundManager.playHint()
                             _uiState.update {
                                 it.copy(
                                     lives = 2.coerceAtMost(it.maxLives),

@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,12 +91,18 @@ fun SpinWheelScreen(
     onClaimSpinWin: (Int) -> Unit,
     onOpenWallet: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSpinStartSound: () -> Unit = {},
+    onSpinStopSound: () -> Unit = {}
 ) {
     val palette = LocalPlazaPalette.current
     val scope = rememberCoroutineScope()
     val rotationAnim = remember { Animatable(0f) }
     var isSpinning by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { onSpinStopSound() }
+    }
 
     BackHandler(enabled = !isSpinning && !isClaiming) { onBack() }
 
@@ -322,6 +329,7 @@ fun SpinWheelScreen(
                     onClick = {
                         if (isSpinning || isClaiming || remainingSpinsToday <= 0) return@Button
                         isSpinning = true
+                        onSpinStartSound()
                         val targetIndex = Random.nextInt(WHEEL_PRIZES.size)
                         val prizeCoins = WHEEL_PRIZES[targetIndex]
                         val sweep = 360f / WHEEL_PRIZES.size
@@ -339,6 +347,7 @@ fun SpinWheelScreen(
                                 )
                             )
                             isSpinning = false
+                            onSpinStopSound()
                             onClaimSpinWin(prizeCoins)
                         }
                     },

@@ -35,13 +35,13 @@ data class GeneratedLayer(
 
 object LevelGenerator {
 
-    const val STARTING_LEVEL_ARROWS = 150
-    const val ARROWS_ADDED_PER_LEVEL = 100
+    const val STARTING_LEVEL_ARROWS = 100
+    const val ARROWS_ADDED_PER_LEVEL = 50
 
     /**
      * Exact unlimited automatic level progression formula:
-     * Arrows Required = 150 + ((Current Level - 1) * 100)
-     * Level 1 = 150, Level 2 = 250, Level 3 = 350, Level 10 = 1050, Level 100 = 10050...
+     * Arrows Required = 100 + ((Current Level - 1) * 50)
+     * Level 1 = 100, Level 2 = 150, Level 3 = 200, Level 10 = 550, Level 100 = 5050...
      */
     fun totalArrowsForLevel(level: Int): Int {
         val safeLevel = level.coerceAtLeast(1).toLong()
@@ -55,11 +55,11 @@ object LevelGenerator {
     /**
      * Splits `totalArrowsForLevel(level)` evenly across crisp, mobile-friendly playable waves
      * so every single arrow stays large, legible, and 100% solvable while their sum matches
-     * the exact formula value (e.g., L1 -> 5x30 = 150, L2 -> 7 waves summing to 250, L10 -> 21x50 = 1050).
+     * the exact formula value (e.g., L1 -> 4x25 = 100, L2 -> 6x25 = 150, L3 -> 4x50 = 200).
      */
     fun layerArrowCountsForLevel(level: Int): List<Int> {
         val total = totalArrowsForLevel(level)
-        val maxPerWave = if (total <= 150) 30 else 50
+        val maxPerWave = if (total <= 150) 25 else 50
         val waveCount = ((total + maxPerWave - 1) / maxPerWave).coerceAtLeast(1)
         val base = total / waveCount
         val rem = total % waveCount

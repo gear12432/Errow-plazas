@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -84,9 +85,15 @@ fun ScratchCardScreen(
     onClaimScratchWin: (Int) -> Unit,
     onOpenWallet: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onScratchSound: () -> Unit = {},
+    onStopScratchSound: () -> Unit = {}
 ) {
     BackHandler(enabled = !isClaiming) { onBack() }
+
+    DisposableEffect(Unit) {
+        onDispose { onStopScratchSound() }
+    }
 
     val palette = LocalPlazaPalette.current
     var cardSeed by remember { mutableIntStateOf(0) }
@@ -111,6 +118,7 @@ fun ScratchCardScreen(
         val ratio = touchedCells.size.toFloat() / (GRID_COLS * GRID_ROWS).toFloat()
         if (ratio >= 0.42f) {
             isRevealed = true
+            onStopScratchSound()
             onClaimScratchWin(prizeCoins)
         }
     }
@@ -259,6 +267,7 @@ fun ScratchCardScreen(
                                 }
                                 .pointerInput(cardSeed, isRevealed, remainingScratchesToday) {
                                     detectTapGestures { offset ->
+                                        onScratchSound()
                                         val tapPath = Path().apply {
                                             moveTo(offset.x, offset.y)
                                             lineTo(offset.x + 1f, offset.y + 1f)
@@ -271,6 +280,7 @@ fun ScratchCardScreen(
                                 .pointerInput(cardSeed, isRevealed, remainingScratchesToday) {
                                     detectDragGestures(
                                         onDragStart = { start ->
+                                            onScratchSound()
                                             val newPath = Path().apply { moveTo(start.x, start.y) }
                                             activePath = newPath
                                             strokePaths.add(newPath)
@@ -279,12 +289,19 @@ fun ScratchCardScreen(
                                         },
                                         onDrag = { change, _ ->
                                             change.consume()
+                                            onScratchSound()
                                             activePath?.lineTo(change.position.x, change.position.y)
                                             drawTick++
                                             markScratchedAt(change.position, size.width.toFloat(), size.height.toFloat())
                                         },
-                                        onDragEnd = { activePath = null },
-                                        onDragCancel = { activePath = null }
+                                        onDragEnd = {
+                                            activePath = null
+                                            onStopScratchSound()
+                                        },
+                                        onDragCancel = {
+                                            activePath = null
+                                            onStopScratchSound()
+                                        }
                                     )
                                 }
                         ) {

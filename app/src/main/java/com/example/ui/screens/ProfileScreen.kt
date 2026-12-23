@@ -455,8 +455,8 @@ fun ProfileScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Features automatic unlimited arrow progression: Level 1 starts at 150 arrows " +
-                            "and every next level adds +100 arrows across multi-wave handcrafted shapes.",
+                        "Features automatic unlimited arrow progression: Level 1 starts at 100 arrows " +
+                            "and every next level adds +50 arrows across multi-wave handcrafted shapes.",
                         fontSize = 13.sp,
                         color = Color(0xFF334155),
                         lineHeight = 19.sp
@@ -750,7 +750,7 @@ private fun LevelProgressSectionCard(
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Next: Level ${uiState.level + 1} requires ${uiState.nextLevelArrowTarget} arrows (+100 per level)",
+                    text = "Next: Level ${uiState.level + 1} requires ${uiState.nextLevelArrowTarget} arrows (+50 per level)",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = blueAccent
