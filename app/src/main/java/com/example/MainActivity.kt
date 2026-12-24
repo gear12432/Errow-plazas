@@ -48,6 +48,7 @@ import com.example.game.ErrowGameViewModel
 import com.example.game.GameScreen
 import com.example.game.GameStatus
 import com.example.ui.dialogs.AppUpdateDialog
+import com.example.ui.dialogs.BonusRewardDialog
 import com.example.ui.dialogs.GameOverDialog
 import com.example.ui.dialogs.LevelCompletedDialog
 import com.example.ui.dialogs.SettingsThemeDialog
@@ -501,6 +502,14 @@ private fun ErrowPlazaApp(
                     onClaimReward = { viewModel.onClaimRewardWithAd(activity) },
                     onNextLevel = { viewModel.onNextLevelWithAd(activity) },
                     onClose = viewModel::onCloseRewardDialog
+                )
+            }
+
+            uiState.bonusRewardDialog?.let { bonusDialogState ->
+                BonusRewardDialog(
+                    state = bonusDialogState,
+                    onClaim = viewModel::onConfirmBonusRewardDialog,
+                    onDismiss = viewModel::onDismissBonusRewardDialog
                 )
             }
 

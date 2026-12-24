@@ -132,6 +132,23 @@ enum class GameStatus {
     GAME_OVER
 }
 
+enum class BonusRewardSource(val badgeLabel: String) {
+    SPIN("LUCKY SPIN"),
+    SCRATCH("SCRATCH CARD"),
+    DAILY_REWARD("DAILY REWARD")
+}
+
+@Immutable
+data class BonusRewardDialogState(
+    val source: BonusRewardSource,
+    val coins: Int,
+    val subtitle: String,
+    val claimId: String? = null,
+    val isClaimed: Boolean = false,
+    val isClaiming: Boolean = false,
+    val errorMessage: String? = null
+)
+
 @Immutable
 data class ErrowGameUiState(
     val screen: GameScreen = GameScreen.START,
@@ -170,6 +187,7 @@ data class ErrowGameUiState(
     val lastBonusCoinsWon: Int? = null,
     val bonusFeedback: String? = null,
     val bonusFeedbackIsError: Boolean = false,
+    val bonusRewardDialog: BonusRewardDialogState? = null,
     val referredFriends: List<com.example.firebase.ReferralClaimDoc> = emptyList(),
     val isApplyingReferral: Boolean = false,
     val referralFeedback: String? = null,

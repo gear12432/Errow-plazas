@@ -1116,7 +1116,8 @@ class ErrowGameViewModel(
                 screen = state.previousScreenBeforeBonus,
                 lastBonusCoinsWon = null,
                 bonusFeedback = null,
-                bonusFeedbackIsError = false
+                bonusFeedbackIsError = false,
+                bonusRewardDialog = null
             )
         }
     }
@@ -1138,42 +1139,80 @@ class ErrowGameViewModel(
     }
 
     fun onClaimSpinWin(rewardCoins: Int, uniqueClaimId: String) {
-        if (_uiState.value.isClaimingBonus) return
+        if (_uiState.value.isClaimingBonus || _uiState.value.bonusRewardDialog != null) return
         soundManager.stopSpin()
+        soundManager.playHint()
         _uiState.update {
             it.copy(
-                isClaimingBonus = true,
-                lastBonusCoinsWon = null,
                 bonusFeedback = null,
-                bonusFeedbackIsError = false
+                bonusFeedbackIsError = false,
+                bonusRewardDialog = BonusRewardDialogState(
+                    source = BonusRewardSource.SPIN,
+                    coins = rewardCoins,
+                    subtitle = "You won coins on the Lucky Spin!",
+                    claimId = uniqueClaimId,
+                    isClaimed = false,
+                    isClaiming = false,
+                    errorMessage = null
+                )
             )
         }
-        viewModelScope.launch {
-            firestoreRepo.claimSpinReward(rewardCoins, uniqueClaimId).fold(
-                onSuccess = { coinsWon ->
-                    soundManager.playCoinCredit()
-                    _uiState.update {
-                        it.copy(
-                            isClaimingBonus = false,
-                            lastBonusCoinsWon = coinsWon,
-                            bonusFeedback = "Awesome! +$coinsWon Coins added to your wallet!",
-                            bonusFeedbackIsError = false
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    soundManager.playBlocked()
-                    _uiState.update {
-                        it.copy(
-                            isClaimingBonus = false,
-                            lastBonusCoinsWon = null,
-                            bonusFeedback = err.message ?: "Could not claim spin reward.",
-                            bonusFeedbackIsError = true
-                        )
-                    }
-                }
-            )
+    }
+
+    fun onConfirmBonusRewardDialog() {
+        val dialog = _uiState.value.bonusRewardDialog ?: return
+        if (dialog.isClaiming) return
+        if (dialog.isClaimed) {
+            soundManager.playClick()
+            _uiState.update { it.copy(bonusRewardDialog = null) }
+            return
         }
+        // Pending unclaimed Spin win -> execute atomic Firestore claim now
+        if (dialog.source == BonusRewardSource.SPIN) {
+            val claimId = dialog.claimId ?: return
+            _uiState.update {
+                it.copy(
+                    isClaimingBonus = true,
+                    bonusRewardDialog = dialog.copy(isClaiming = true, errorMessage = null)
+                )
+            }
+            viewModelScope.launch {
+                firestoreRepo.claimSpinReward(dialog.coins, claimId).fold(
+                    onSuccess = { coinsWon ->
+                        soundManager.playCoinCredit()
+                        _uiState.update {
+                            it.copy(
+                                isClaimingBonus = false,
+                                lastBonusCoinsWon = coinsWon,
+                                bonusFeedback = "Awesome! +$coinsWon Coins added to your wallet!",
+                                bonusFeedbackIsError = false,
+                                bonusRewardDialog = null
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        soundManager.playBlocked()
+                        val msg = err.message ?: "Could not claim spin reward."
+                        _uiState.update {
+                            it.copy(
+                                isClaimingBonus = false,
+                                lastBonusCoinsWon = null,
+                                bonusFeedback = msg,
+                                bonusFeedbackIsError = true,
+                                bonusRewardDialog = dialog.copy(isClaiming = false, errorMessage = msg)
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    fun onDismissBonusRewardDialog() {
+        val dialog = _uiState.value.bonusRewardDialog ?: return
+        if (dialog.isClaiming) return
+        soundManager.playClick()
+        _uiState.update { it.copy(bonusRewardDialog = null) }
     }
 
     fun onClaimScratchWin(uniqueClaimId: String) {
@@ -1196,7 +1235,16 @@ class ErrowGameViewModel(
                             isClaimingBonus = false,
                             lastBonusCoinsWon = coinsWon,
                             bonusFeedback = "Lucky Scratch! +$coinsWon Coins added to your wallet!",
-                            bonusFeedbackIsError = false
+                            bonusFeedbackIsError = false,
+                            bonusRewardDialog = BonusRewardDialogState(
+                                source = BonusRewardSource.SCRATCH,
+                                coins = coinsWon,
+                                subtitle = "You won coins from your Scratch Card!",
+                                claimId = uniqueClaimId,
+                                isClaimed = true,
+                                isClaiming = false,
+                                errorMessage = null
+                            )
                         )
                     }
                 },
@@ -1234,7 +1282,16 @@ class ErrowGameViewModel(
                             isClaimingBonus = false,
                             lastBonusCoinsWon = coinsWon,
                             bonusFeedback = "Day $dayNum Check-In Complete! +$coinsWon Coins credited!",
-                            bonusFeedbackIsError = false
+                            bonusFeedbackIsError = false,
+                            bonusRewardDialog = BonusRewardDialogState(
+                                source = BonusRewardSource.DAILY_REWARD,
+                                coins = coinsWon,
+                                subtitle = "Day $dayNum Check-In Bonus collected!",
+                                claimId = null,
+                                isClaimed = true,
+                                isClaiming = false,
+                                errorMessage = null
+                            )
                         )
                     }
                 },

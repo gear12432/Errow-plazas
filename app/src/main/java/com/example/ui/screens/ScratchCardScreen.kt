@@ -9,8 +9,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,7 +65,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ads.FixedSizeAdMobBanner
 import com.example.firebase.AdMobConfigDoc
-import com.example.firebase.RewardsConfigDoc
 import com.example.ui.components.AnimatedGoldenCoin
 import com.example.ui.components.CoinWalletHeaderPill
 import com.example.ui.theme.LocalPlazaPalette
@@ -76,7 +73,6 @@ import java.util.UUID
 private const val GRID_COLS = 8
 private const val GRID_ROWS = 5
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScratchCardScreen(
     coinBalance: Int,
@@ -103,11 +99,6 @@ fun ScratchCardScreen(
     }
 
     val palette = LocalPlazaPalette.current
-    val effectiveRewards = remember(scratchRewards) {
-        scratchRewards
-            .filter { it in 1..RewardsConfigDoc.MAX_REWARD_COINS }
-            .ifEmpty { RewardsConfigDoc.DEFAULT_SCRATCH_REWARDS.map { it.toInt() } }
-    }
     var cardSeed by remember { mutableIntStateOf(0) }
     val cardClaimId = remember(cardSeed) {
         "scratch_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -398,43 +389,6 @@ fun ScratchCardScreen(
                             .background(if (feedbackIsError) Color(0xFFFEE2E2) else Color(0xFFDCFCE7))
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     )
-                }
-
-                // Live Admin-Configured Possible Rewards Strip
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White)
-                        .border(1.dp, Color(0xFFFDE68A), RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Possible Scratch Rewards",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF92400E)
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        effectiveRewards.forEach { coinVal ->
-                            Text(
-                                text = "+$coinVal Coins",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF92400E),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFFEF3C7))
-                                    .border(1.dp, Color(0xFFFCD34D), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
                 }
 
                 if (!isRevealed && canScratch) {
