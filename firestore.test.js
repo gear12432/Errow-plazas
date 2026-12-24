@@ -1270,3 +1270,131 @@ test("/walletTransactions enforces immutable global ledger, allowed types, and o
   await assertSucceeds(adminDb.collection("walletTransactions").doc(txnId).get());
 });
 
+test("Transactional get() on non-existent gameClaims/walletTransactions succeeds and Spin/Scratch/Daily claims commit cleanly", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_TOKEN).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validNewUser(ALICE_UID)));
+  await assertSucceeds(
+    adminDb.collection("gameSettings").doc("spin").set({
+      rewards: [
+        { coins: 10, colorHex: "#0E74E7", enabled: true },
+        { coins: 50, colorHex: "#10B981", enabled: true },
+      ],
+      dailyFreeSpins: 5,
+      isEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("gameSettings").doc("scratch").set({
+      rewards: [
+        { coins: 15, enabled: true },
+        { coins: 65, enabled: true },
+      ],
+      dailyFreeScratch: 5,
+      isEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("gameSettings").doc("dailyReward").set({
+      day1: 25,
+      day2: 40,
+      day3: 60,
+      day4: 80,
+      day5: 100,
+      day6: 130,
+      day7: 200,
+      isEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Reading non-existent claim / global transaction receipts MUST succeed (exists == false)
+  const spinClaimId = "spin_tx_check_001";
+  const scratchClaimId = "scratch_tx_check_001";
+  const dailyClaimId = `daily_${ALICE_UID}_2026-12-24`;
+
+  const preSpin = await assertSucceeds(aliceDb.collection("gameClaims").doc(spinClaimId).get());
+  const preScratch = await assertSucceeds(aliceDb.collection("gameClaims").doc(scratchClaimId).get());
+  const preDaily = await assertSucceeds(aliceDb.collection("gameClaims").doc(dailyClaimId).get());
+  const preTxn = await assertSucceeds(aliceDb.collection("walletTransactions").doc(`txn_${spinClaimId}`).get());
+  if (preSpin.exists || preScratch.exists || preDaily.exists || preTxn.exists) {
+    throw new Error("Expected pre-claim docs to not exist");
+  }
+
+  // Exact multi-document transaction for Spin, Scratch, and Daily Reward
+  async function commitClaim(claimId, gameType, txnType, coins, userFields) {
+    const userRef = aliceDb.collection("users").doc(ALICE_UID);
+    const claimRef = aliceDb.collection("gameClaims").doc(claimId);
+    const txnId = `txn_${claimId}`;
+    const userTxnRef = userRef.collection("transactions").doc(txnId);
+    const globalTxnRef = aliceDb.collection("walletTransactions").doc(txnId);
+    const ts = new Date(Date.now() - 500);
+
+    await assertSucceeds(
+      aliceDb.runTransaction(async (tx) => {
+        await tx.get(userRef);
+        const claimSnap = await tx.get(claimRef);
+        if (claimSnap.exists) throw new Error("Already claimed");
+        tx.update(userRef, { ...userFields, updatedAt: ts });
+        tx.set(claimRef, {
+          userId: ALICE_UID,
+          gameType,
+          rewardCoins: coins,
+          claimDate: "2026-12-24",
+          claimTimestamp: ts,
+          status: "COMPLETED",
+          uniqueClaimId: claimId,
+        });
+        tx.set(userTxnRef, {
+          userId: ALICE_UID,
+          transactionType: txnType,
+          title: `${gameType} Win (+${coins} Coins)`,
+          levelNumber: 0,
+          coinAmount: coins,
+          status: "COMPLETED",
+          createdAt: ts,
+        });
+        tx.set(globalTxnRef, {
+          userId: ALICE_UID,
+          transactionType: txnType,
+          amount: coins,
+          description: `${gameType} Win (+${coins} Coins)`,
+          gameType,
+          transactionId: txnId,
+          timestamp: ts,
+          status: "COMPLETED",
+        });
+      })
+    );
+  }
+
+  await commitClaim(spinClaimId, "SPIN", "SPIN_REWARD", 50, {
+    coinBalance: 50,
+    totalCoinsEarned: 50,
+    spinDayKey: "2026-12-24",
+    spinsUsedToday: 1,
+  });
+  await commitClaim(scratchClaimId, "SCRATCH", "SCRATCH_REWARD", 65, {
+    coinBalance: 115,
+    totalCoinsEarned: 115,
+    scratchDayKey: "2026-12-24",
+    scratchesUsedToday: 1,
+  });
+  await commitClaim(dailyClaimId, "DAILY_REWARD", "DAILY_REWARD", 25, {
+    coinBalance: 140,
+    totalCoinsEarned: 140,
+    lastDailyClaimDay: "2026-12-24",
+    dailyStreakCount: 1,
+  });
+
+  // After creation, Bob still CANNOT read Alice's claim or walletTransaction
+  await assertFails(bobDb.collection("gameClaims").doc(spinClaimId).get());
+  await assertFails(bobDb.collection("walletTransactions").doc(`txn_${spinClaimId}`).get());
+});
+
+

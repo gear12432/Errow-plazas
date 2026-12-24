@@ -936,7 +936,7 @@ service cloud.firestore {
     // --- Collection: /gameClaims/{claimId} ---
     // Immutable anti-cheat claim audit receipts (prevents duplicate/replay claims).
     match /gameClaims/{claimId} {
-      allow get: if isValidId(claimId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(claimId) && isSignedIn() && (resource == null || existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
@@ -963,7 +963,7 @@ service cloud.firestore {
     // --- Collection: /walletTransactions/{transactionId} ---
     // Immutable global wallet transaction audit ledger for Spin, Scratch & Daily Rewards.
     match /walletTransactions/{transactionId} {
-      allow get: if isValidId(transactionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(transactionId) && isSignedIn() && (resource == null || existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
